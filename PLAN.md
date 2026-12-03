@@ -123,6 +123,13 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - **Gate:** don't build the UI until results and scorers are covered for 1992-93 → today.
 
 ### Phase 1: Foundations
+
+**Status 2026-12-03:**
+- ✅ Public repo `ynwaD00GAL/myera` (noreply commit email, LF line endings).
+- ✅ pnpm 12 monorepo with `apps/web`: Next.js **16.5** (App Router, Tailwind 4, `cacheComponents`, standalone output) and a `/api/health` endpoint. Lint, typecheck and build pass locally, and the standalone server has been tested.
+- ✅ Dockerfile (pnpm build → `node:26-alpine` runtime, non-root, healthcheck). `ci.yml` runs lint, typecheck and build. `docker.yml` publishes `ghcr.io/ynwad00gal/myera-web:latest` on `main`.
+- Notes: in Next 16, `typecheck` must run `next typegen` first (route types are generated). Next 16 differs from older docs, so read `apps/web/node_modules/next/dist/docs/` before writing app code (see `apps/web/AGENTS.md`).
+- ⏳ Remaining: `packages/db` (Drizzle + migrations), `apps/worker`, Unraid Postgres setup + compose stack, backups.
 - Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
 - Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
 - **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.

@@ -1,0 +1,9 @@
+**/node_modules
+**/.next
+**/.env
+**/.env.*
+!**/.env.example
+.git
+spike
+v0.2.2
+*.md

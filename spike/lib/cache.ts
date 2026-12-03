@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const RAW_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "raw");
-const USER_AGENT = "pl-tracker-spike/0.1 (personal research; low volume)";
+const USER_AGENT = "MyEra-spike/0.1 (+https://github.com/ynwaD00GAL/myera)";
 const lastRequestByHost = new Map<string, number>();
 
 export interface CachedResponse {

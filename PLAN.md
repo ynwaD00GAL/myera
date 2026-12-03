@@ -1,0 +1,172 @@
+# Premier League Tracker: Build Plan (fresh start)
+
+_Drafted 2026-12-03. v0.2.2 is kept for reference only; no code is carried over._
+
+## 1. Decisions so far
+
+| Topic | Decision |
+|---|---|
+| Personalization | Users pick a **favorite team** and the **season they started watching**. The app shows a **"Your era" dashboard** (totals since the start season) **plus season-by-season browsing** that starts at that season. |
+| Stack | **Next.js (TypeScript)**: one codebase for the web pages and the API. |
+| Database | Your **Unraid PostgreSQL 18** container, with its own `ynwa` database and user. |
+| Hosting | GitHub repo, GitHub Actions builds a Docker image, and Unraid runs it. |
+| Audience | **Public website** (Cloudflare Tunnel plus a domain). |
+| History | Start seasons from **1992-93**, with **tiered detail** (older seasons have less). |
+| v1 features | League tables, results and fixtures, goals and player stats, current squad |
+| Later | Transfer and squad history, second teams, other leagues, iOS app |
+| Data policy | **Permitted sources first.** Unofficial feeds only fill gaps, slowly, through the cache. |
+| Sign-in | Email + Google + **Apple** (Apple is required if the iOS app offers any other social login) |
+| Name | **MyEra** (chosen 2026-12-03, may still change). Repo `github.com/ynwaD00GAL/myera`; User-Agent `MyEra/<version> (+https://github.com/ynwaD00GAL/myera)` |
+| Domain / Cloudflare | None yet. Only needed at Phase 6; until then the app runs on your home network. |
+| Unraid setup | Unknown whether Compose Manager is installed; Phase 1 includes the steps to check and install it |
+| Starting point | **Phase 0 data spike** |
+
+## 2. Architecture
+
+```
+GitHub ──push──► GitHub Actions ──► ghcr.io/<you>/ynwa:latest
+                                          │  (Unraid pulls new versions)
+Unraid ───────────────────────────────────▼──────────────────────────
+ docker network "ynwa-net"
+ ├─ postgres18        (existing; NOT exposed to the internet)
+ │    └─ database ynwa, user ynwa_app
+ ├─ ynwa-web          Next.js: pages + /api/v1/* (the iOS app uses this later)
+ ├─ ynwa-worker       same image, different command: the ONLY part
+ │                    that calls outside data sources, on a schedule
+ └─ cloudflared       Cloudflare Tunnel → public HTTPS, no router ports opened
+```
+
+**The main rule: users never cause an outside request.** Every page reads from Postgres. The worker fills Postgres on a schedule, once for everyone. The number of calls to data sources stays the same whether you have 1 user or 10,000.
+
+### Repo layout (pnpm monorepo)
+```
+apps/web/          Next.js app (UI + API routes + auth)
+apps/worker/       ingestion jobs (node-cron), same Docker image
+packages/db/       Drizzle ORM schema + migrations (tables are created/updated automatically)
+packages/sources/  one adapter per data source (fetch → raw cache → parse)
+packages/stats/    pure functions: tables, era totals, player aggregates (unit-tested)
+docker/            Dockerfile, docker-compose.yml for Unraid
+```
+
+## 3. Data strategy (the main concern)
+
+### 3.1 Three layers of caching
+1. **Raw cache (`raw_payloads` table).** Every outside response is stored with its source, URL, fetch time, ETag and a content hash. Parsers read from this table, so fixing a parsing bug never means downloading again.
+2. **Normalized tables** (matches, goals, appearances and so on), built from the raw cache.
+3. **Precomputed stats.** Per team per season, and per player per team per season. "Your era" totals add up those rows (at most about 34 seasons), so they're instant and need no extra fetching.
+
+### 3.2 Freshness rules
+| Data | Fetched | Then |
+|---|---|---|
+| Finished seasons | **Once** (backfill) | Frozen and never fetched again |
+| Finished matches (current season) | Once, after the final whistle (+ one recheck after 24h for corrections) | Frozen |
+| Fixtures / kick-off times | Once a day | |
+| Live scores | Only during match windows, every 2–5 min, with a hard limit per minute | Idle the rest of the week |
+| Current squads | Once a week, and daily during transfer windows | |
+
+Each source adapter has its own **rate limiter** (a token bucket) and a polite, identifying User-Agent. It backs off when the source returns errors.
+
+### 3.3 Chosen sources (decided 2026-12-03 after the Phase 0 spike)
+| Data | Source | Seasons |
+|---|---|---|
+| Results (scores, dates, half-time scores) | **openfootball** (CC0) | 1992-93 → last finished season |
+| League tables | **Computed from results** + `points_adjustments` | all |
+| Goal scorers, player season totals | **Wikipedia club-season articles** (CC BY-SA, MediaWiki API, ≥5s between requests) | 1992-93 → today (minutes only where the article has them) |
+| Lineups, per-match player stats, team match stats | **ESPN one-time backfill** (~9,500 matches, 1 request every 3s, run once, then frozen) | 2001-02 → today |
+| Current season: fixtures, live scores, squads | **football-data.org** free key (to be tested) | current |
+| Cross-check only | football-data.co.uk | 1993-94 → today |
+
+The User-Agent for every source is `<AppName>/<version> (+https://github.com/<you>/<repo>)`, set once the repo exists in Phase 1. No personal email.
+
+### 3.3a Candidate sources (original list, kept for reference)
+| Need | Primary (permitted) | Notes |
+|---|---|---|
+| Results 1992-93 → today | **openfootball** (CC0 / public domain) | JSON per season, no key. [repo](https://github.com/openfootball/football.json) |
+| Cross-check results, extra match stats | **football-data.co.uk** CSVs | Free per-season CSVs back to 1993. Licence wording for public reuse to be confirmed. |
+| Current season fixtures, live scores, squads | **football-data.org** free key | About 10 req/min with the Premier League included, according to third parties. [policies](https://docs.football-data.org/general/v4/policies.html) |
+| League tables | **Computed from results** | No fetch at all. Needs a small `points_adjustments` table for deductions (e.g. Portsmouth 2009-10, Everton 2023-24). |
+| Goals, assists, appearances (Tier B detail) | **To be decided in Phase 0** | Options: openfootball goal lines where present, a free-tier API (e.g. GOAL API covers 2021+), or ESPN as a slow gap-filler through the raw cache (once per finished match, never re-fetched) |
+
+**Ruled out: FBref / Stathead as a data source.** A Stathead subscription is a personal query tool, not a data licence. Sports Reference's terms restrict reuse and redistribution, and they block automated traffic over about 10 requests a minute whether you subscribe or not. FBref also lost its advanced Opta stats in January 2026. Stathead can still be useful for **checking our data by hand** (spot-checking scorers and appearances), but nothing from it goes into the app.
+
+**Budget note:** the user is willing to pay a modest amount for data. If Phase 0 finds a gap that free sources can't fill, prefer a **paid API tier whose licence explicitly allows showing the data on a public site**.
+
+**Tiered detail** is then a coverage table per season (`results`, `scorers`, `lineups`, `player_stats`), and the UI only shows the stats that season has.
+
+**Attribution:** a public `/sources` page credits every source, as their licences require.
+
+## 4. Data model (core tables)
+- `competitions`, `seasons`, `teams`, `team_seasons` (which 20 clubs played in each season)
+- `players`, `squad_memberships` (current squad for v1; history later)
+- `matches`, `match_events` (goals, own goals, penalties, cards), `appearances` (lineups and minutes)
+- `team_season_stats`, `player_team_season_stats` (precomputed)
+- `points_adjustments`, `season_coverage`
+- `raw_payloads`, `ingest_runs` (what ran, when, how many calls, errors)
+- Auth tables (managed by Better Auth)
+- **`user_follows`** (user, competition, team, start_season, is_primary). This is a list, not one column, so **second teams and other leagues need no schema change** later.
+
+## 5. Phases
+
+### Phase 0: Data source spike (do this first; it decides everything else)
+
+**Status 2026-12-03:** results are covered; the scorer and player-stats source is still open. See `spike/out/coverage.md`.
+- ✅ **openfootball** has every season from 1992-93 (22 teams, 462 matches) to today, with dates. Half-time scores start in 2000-01. **No goal scorers.** Computed champions and points match history in every season sampled. **It lags the current season by weeks** (60 played against 129), so it's only good for finished seasons.
+- ✅ **football-data.co.uk** matches openfootball exactly for 1996-97 → 2024-25 (2,280 matches, every date and score identical). It adds referee, shots, corners, fouls and cards from 2000-01, and xG in 2026-27. It is up to date for the current season. **Terms: "private individuals only"**, so it's for cross-checking unless the owner gives written permission.
+- ✅ **football-data.org free key** (tested 2026-12-03) gives the current season's fixtures and results (380 matches; 130 finished), referees, the **live table**, **top scorers with assists**, and **squads** with positions. It **does not** give goal events, bookings or lineups (paid "Deep Data" only). History: 2023 works, 2020 returns **403**, so the free tier covers only recent seasons. ⚠️ The match-detail endpoint returned a **stale** copy (still `TIMED`, no score) seconds after the list endpoint showed the match `FINISHED 1-1`. **Rule:** use the list endpoint as the source of truth, and only freeze a match after it shows `FINISHED` and a later recheck agrees.
+- ✅ **Wikipedia, every club in 1996-97:** 18 of 20 articles parse. Of 869 goals, **867 (99.8%) are credited to a named scorer**. The parsed totals plus the two missing clubs (Leeds 28, Newcastle 73) add up to exactly the season's 970 goals. There are three layouts: `{{Football box}}` (both teams' scorers, with minutes), results tables with `||` cells, and tables with one cell per line (the club's own scorers only, minutes sometimes). Newcastle's article is prose, and Leeds's isn't parsed yet. **Gaps** need a fallback: footballbox articles of opponents (which list both sides), the article's "Appearances and goals" season table (in about half of the 1996-97 articles), or manual admin entry.
+- ✅ **Wikipedia club-season articles** (CC BY-SA, official MediaWiki API) work for **goal scorers**. In 10 of the 12 club seasons sampled (1993-94 → 2024-25), the parsed scorers **added up to the final score in 347 of 347 matches**, and 100% of scorers link to a player article, which gives a stable player ID. Older articles use a results table with a "Scorers" column (no minutes), and some section headings are links; both need small parser variants. Every match appears in **two** club articles (home and away), so one can fill gaps in the other. Many articles have an "Appearances and goals" table, which gives **player season stats back to the 1990s**. Wikimedia rate-limited us at 1 req/s with a generic User-Agent, so it needs a UA with contact info and slower requests.
+- ✅ **ESPN** (unofficial; fills gaps only) has scorers, 16–20-player lineups, per-player stats and team stats from **2001-02** onward, and nothing for 2000-01 or earlier. Date-range queries return HTTP 400; use one date per request.
+- 💰 **Paid options** (third-party prices, to be verified): API-Football Pro **$19/mo** (all endpoints; paid plans unlock more history), football-data.org "Deep Data" (scorers and lineups) **from about €29/mo**, Sportmonks **from about €29–34/mo**. Licence terms for public display and for keeping data after cancelling still need checking.
+
+- Write a small script per candidate source: fetch one old season, one recent season and the current season. Record the coverage, field quality, limits and **written terms**.
+- Output: `docs/data-sources.md`, a coverage matrix per season and per data type, with decisions on the Tier B source.
+- **Gate:** don't build the UI until results and scorers are covered for 1992-93 → today.
+
+### Phase 1: Foundations
+- Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
+- Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
+- **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.
+- Nightly `pg_dump` to the Unraid array, and a tested restore.
+
+### Phase 2: Data layer
+- Drizzle schema and migrations. Source adapters with rate limiting and the raw cache.
+- Historical backfill from 1992-93, then freeze those seasons.
+- Table calculator, checked against the known final tables for every season.
+
+### Phase 3: Accounts and onboarding
+- Better Auth: email + password (with verification and reset through a free email tier such as Resend), Google, Apple.
+- Onboarding: pick the team (only clubs that have played in the Premier League), then the start season (from 1992-93, or the club's first Premier League season).
+- Settings: change the team or start season.
+
+### Phase 4: v1 features
+- **Your era dashboard:** W/D/L, goals, best and worst seasons, top scorers since the start season, finishing positions over time.
+- **League tables:** final table per season and the live current table. The user's team is highlighted.
+- **Results and fixtures:** every match since the start season, filterable by season, with a match page showing goals.
+- **Goals and player stats:** per season and for "your era" (top scorers, assists, appearances, cards), within each season's coverage tier.
+- **Current squad.**
+- All data comes through `/api/v1/*` handlers that the pages also use, so the iOS app reuses them.
+
+### Phase 5: Live season worker
+- Schedules for match days and quiet days, recalculating after matches, and an `ingest_runs` dashboard (admin only).
+- Alerts (e.g. Discord webhook or email) when a source fails or its format changes.
+
+### Phase 6: Public launch
+- Domain plus Cloudflare Tunnel, HTTPS, and security headers.
+- Rate limits on sign-in and the API. Postgres is never exposed.
+- Privacy policy, terms, the `/sources` attribution page, and account deletion (a legal requirement for the App Store too).
+- Uptime monitoring and log review.
+
+### Later (roadmap)
+1. Transfer and squad history (admin entry + Wikipedia import)
+2. Second team (more `user_follows` rows plus a team switcher)
+3. Other leagues (new competitions plus a source adapter for each)
+4. iOS app (SwiftUI or Expo, decided then). It uses `/api/v1` with token auth and Sign in with Apple.
+
+## 6. Risks
+| Risk | Mitigation |
+|---|---|
+| A free source changes or shuts down | Adapter per source, raw cache, alerts; historical data already stored |
+| Licence doesn't allow public reuse | Phase 0 terms check; prefer CC0/permitted; attribution page |
+| Home server downtime | Acceptable for v1; Cloudflare can serve a static "down for maintenance" page |
+| Database loss | Nightly pg_dump + tested restore |
+| Scope creep | Phase 0 gate; roadmap items stay out of v1 |

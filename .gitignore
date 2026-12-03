@@ -1,0 +1,21 @@
+# dependencies & builds
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets: never commit
+.env
+.env.*
+!.env.example
+
+# spike caches / generated output
+spike/raw/
+spike/out/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

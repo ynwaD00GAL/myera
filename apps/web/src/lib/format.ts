@@ -18,3 +18,8 @@ export function formatKickoff(at: Date): string {
 }
 
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+
+export function ordinal(n: number): string {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${s}`;
+}

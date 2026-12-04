@@ -34,6 +34,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/seasons" className="hover:text-foreground">
                 All seasons
               </Link>
+              <Link href="/era" className="hover:text-foreground">
+                Your era
+              </Link>
             </nav>
           </div>
         </header>

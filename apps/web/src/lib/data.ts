@@ -256,3 +256,171 @@ export async function getClubSeasonLabels(clubSlug: string): Promise<string[]> {
     where t.slug = ${clubSlug} order by s.start_year desc`);
   return r.rows.map((x) => x.label);
 }
+
+// ---------- Your era ----------
+
+export interface ClubOption {
+  slug: string;
+  name: string;
+  /** Labels of the club's Premier League seasons, oldest first. */
+  seasons: string[];
+}
+
+/** Every club that has played in the Premier League, with its seasons (for the era picker). */
+export async function getClubOptions(): Promise<ClubOption[]> {
+  "use cache";
+  cacheLife("hours");
+  const r = await db().execute<{ slug: string; name: string; seasons: string[] }>(sql`
+    select t.slug, t.name, array_agg(s.label order by s.start_year) seasons
+    from teams t join team_seasons x on x.team_id = t.id join seasons s on s.id = x.season_id
+    group by t.id, t.slug, t.name order by t.name`);
+  return r.rows;
+}
+
+export interface EraSeason {
+  label: string;
+  startYear: number;
+  status: SeasonInfo["status"];
+  /** null: the club wasn't in the Premier League that season. */
+  row: Omit<TableRow, "slug" | "name" | "shortName"> | null;
+  clubs: number;
+  topScorer: { name: string; goals: number } | null;
+  scorersComplete: boolean;
+}
+
+export interface EraMatch {
+  label: string;
+  date: string;
+  home: boolean;
+  opponent: { slug: string; name: string };
+  for: number;
+  against: number;
+}
+
+export interface EraPlayer {
+  slug: string;
+  name: string;
+  value: number;
+  seasons: number;
+  first: string;
+  last: string;
+}
+
+export interface Era {
+  club: { slug: string; name: string };
+  from: string;
+  seasons: EraSeason[];
+  topScorers: EraPlayer[];
+  mostAppearances: EraPlayer[];
+  biggestWins: EraMatch[];
+  worstDefeats: EraMatch[];
+  /** Some seasons in the era have incomplete scorer / appearance data. */
+  scorersPartial: boolean;
+  appearancesPartial: boolean;
+}
+
+/** A club's era: every season from `fromLabel` to now. null if the club or season is unknown. */
+export async function getEra(clubSlug: string, fromLabel: string): Promise<Era | null> {
+  "use cache";
+  cacheLife("minutes");
+  const head = await db().execute<{ id: number; slug: string; name: string; from_year: number | null }>(sql`
+    select t.id, t.slug, t.name, (select start_year from seasons where label = ${fromLabel}) from_year
+    from teams t where t.slug = ${clubSlug}`);
+  const club = head.rows[0];
+  if (!club || club.from_year === null) return null;
+  const from = club.from_year;
+
+  const seasons = await db().execute<{
+    label: string; start_year: number; status: SeasonInfo["status"]; clubs: number; scorers: string | null;
+    position: number | null; played: number; won: number; drawn: number; lost: number; goals_for: number; goals_against: number; points_adjustment: number; points: number;
+    scorer: string | null; goals: number | null;
+  }>(sql`
+    select s.label, s.start_year, s.status, c.scorers,
+           (select count(*)::int from team_seasons x where x.season_id = s.id) clubs,
+           ts.position, ts.played, ts.won, ts.drawn, ts.lost, ts.goals_for, ts.goals_against, ts.points_adjustment, ts.points,
+           sc.name scorer, sc.goals
+    from seasons s
+    left join season_coverage c on c.season_id = s.id
+    left join team_season_stats ts on ts.season_id = s.id and ts.team_id = ${club.id}
+    left join lateral (
+      select p.name, x.goals from player_team_season_stats x join players p on p.id = x.player_id
+      where x.season_id = s.id and x.team_id = ${club.id} and x.goals > 0
+      order by x.goals desc, p.name limit 1
+    ) sc on true
+    where s.start_year >= ${from}
+    order by s.start_year`);
+
+  const playerTotals = async (column: "goals" | "appearances") => {
+    const col = sql.raw(column);
+    const r = await db().execute<{ slug: string; name: string; value: number; seasons: number; first: string; last: string }>(sql`
+      select p.slug, p.name, sum(x.${col})::int value, count(*)::int seasons,
+             min(s.label) first, max(s.label) last
+      from player_team_season_stats x join players p on p.id = x.player_id join seasons s on s.id = x.season_id
+      where x.team_id = ${club.id} and s.start_year >= ${from} and x.${col} > 0
+      group by p.id, p.slug, p.name
+      order by value desc, p.name limit 10`);
+    // min/max on labels sort correctly except across the century ("1999-00" < "2000-01" holds as text).
+    return r.rows;
+  };
+
+  const extremes = async (order: "win" | "loss") => {
+    const margin = sql`(case when m.home_team_id = ${club.id} then m.home_score - m.away_score else m.away_score - m.home_score end)`;
+    const goalsFor = sql`(case when m.home_team_id = ${club.id} then m.home_score else m.away_score end)`;
+    const r = await db().execute<{ label: string; date: string; home: boolean; slug: string; name: string; f: number; a: number }>(sql`
+      select s.label, m.match_date::text date, m.home_team_id = ${club.id} home, o.slug, o.name,
+             ${goalsFor} f, (m.home_score + m.away_score - ${goalsFor}) a
+      from matches m join seasons s on s.id = m.season_id
+      join teams o on o.id = case when m.home_team_id = ${club.id} then m.away_team_id else m.home_team_id end
+      where (m.home_team_id = ${club.id} or m.away_team_id = ${club.id}) and m.status = 'finished' and s.start_year >= ${from}
+        and ${margin} ${order === "win" ? sql`> 0` : sql`< 0`}
+      order by ${order === "win" ? sql`${margin} desc, ${goalsFor} desc` : sql`${margin} asc, ${goalsFor} asc`}, m.match_date desc
+      limit 5`);
+    return r.rows.map((x) => ({ label: x.label, date: x.date, home: x.home, opponent: { slug: x.slug, name: x.name }, for: x.f, against: x.a }));
+  };
+
+  const [topScorers, mostAppearances, biggestWins, worstDefeats] = await Promise.all([
+    playerTotals("goals"),
+    playerTotals("appearances"),
+    extremes("win"),
+    extremes("loss"),
+  ]);
+
+  const coverage = await db().execute<{ scorers_partial: boolean; apps_partial: boolean }>(sql`
+    select bool_or(coalesce(c.scorers, 'none') <> 'full') scorers_partial,
+           bool_or(coalesce(c.player_stats, 'none') <> 'full') apps_partial
+    from team_seasons x join seasons s on s.id = x.season_id left join season_coverage c on c.season_id = s.id
+    where x.team_id = ${club.id} and s.start_year >= ${from} and s.status = 'finished'`);
+
+  return {
+    club: { slug: club.slug, name: club.name },
+    from: fromLabel,
+    seasons: seasons.rows.map((x) => ({
+      label: x.label,
+      startYear: x.start_year,
+      status: x.status,
+      clubs: x.clubs,
+      row:
+        x.position === null
+          ? null
+          : {
+              position: x.position,
+              played: x.played,
+              won: x.won,
+              drawn: x.drawn,
+              lost: x.lost,
+              goalsFor: x.goals_for,
+              goalsAgainst: x.goals_against,
+              pointsAdjustment: x.points_adjustment,
+              points: x.points,
+            },
+      topScorer: x.scorer ? { name: x.scorer, goals: x.goals ?? 0 } : null,
+      scorersComplete: x.scorers === "full",
+    })),
+    topScorers,
+    mostAppearances,
+    biggestWins,
+    worstDefeats,
+    scorersPartial: !!coverage.rows[0]?.scorers_partial,
+    appearancesPartial: !!coverage.rows[0]?.apps_partial,
+  };
+}

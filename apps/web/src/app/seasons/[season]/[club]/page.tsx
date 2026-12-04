@@ -5,6 +5,7 @@ import { LeagueTable } from "@/components/league-table";
 import { MatchList } from "@/components/match-list";
 import { SeasonPicker } from "@/components/season-picker";
 import { Card, Note, PageTitle, Skeleton } from "@/components/ui";
+import { ordinal } from "@/lib/format";
 import { getClubSeason, getClubSeasonLabels, getMatches, getSeason, getTable, relegationPlaces, type SquadRow } from "@/lib/data";
 
 export default function ClubSeasonPage({ params }: PageProps<"/seasons/[season]/[club]">) {
@@ -16,8 +17,6 @@ export default function ClubSeasonPage({ params }: PageProps<"/seasons/[season]/
     </Suspense>
   );
 }
-
-const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 
 async function ClubContent({ label, clubSlug }: { label: string; clubSlug: string }) {
   const season = await getSeason(label);

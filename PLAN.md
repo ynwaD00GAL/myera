@@ -163,11 +163,13 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - Table calculator, checked against the known final tables for every season.
 
 ### Phase 3: Accounts and onboarding
+- ✅ **Without accounts (2026-12-04):** `/era` picks the club and start season (any season from 1992-93 or the club's first PL season); the choice is kept in a cookie (`myera_era`, `club/1996-97`) and highlighted on the home page. Each era has its own URL, `/era/<club>/<season>`, so it works without signing in and can be shared. When accounts arrive, the cookie's choice becomes the user's `user_follows` row. Still to do: Better Auth (needs a public domain for Google/Apple callbacks, so Phase 6 timing).
 - Better Auth: email + password (with verification and reset through a free email tier such as Resend), Google, Apple.
 - Onboarding: pick the team (only clubs that have played in the Premier League), then the start season (from 1992-93, or the club's first Premier League season).
 - Settings: change the team or start season.
 
 ### Phase 4: v1 features
+- ✅ **Web pages (2026-12-04):** home (live table, latest results, next fixtures), all seasons, season table + top scorers, results & fixtures, club season (squad apps/goals, results), and the **Your era dashboard** (titles, top-four finishes, average finish, win rate, finishing-position chart, totals, best/worst season, biggest wins/defeats, top scorers and appearances, season by season). Data is cached per season (about a minute for the current season, a day for finished ones). Not yet: match pages, player pages, `/api/v1`.
 - **Your era dashboard:** W/D/L, goals, best and worst seasons, top scorers since the start season, finishing positions over time.
 - **League tables:** final table per season and the live current table. The user's team is highlighted.
 - **Results and fixtures:** every match since the start season, filterable by season, with a match page showing goals.

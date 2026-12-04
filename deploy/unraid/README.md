@@ -33,6 +33,10 @@ It never goes in `compose.yaml` or in git.
 Every push to `main` builds and smoke-tests new images. On Unraid, **Compose Up** fetches the newest
 images (`pull_policy: always`) and recreates the containers whose image changed.
 
+The stack uses the "Project folder" source, so Unraid keeps its **own copy** of `compose.yaml`:
+a change to this repo's `compose.yaml` (a new service or environment variable) must also be pasted
+into the stack's compose file (Edit Stack → Compose File) before Compose Up.
+
 ## Backups
 
 - Files: `/mnt/user/backups/myera/myera-<UTC timestamp>.dump` (pg_dump custom format), on the array.

@@ -1,0 +1,16 @@
+# MyEra stack for Unraid (Compose Manager / Compose Manager Plus).
+# Secrets live in the stack's .env file (see .env.example), never in this file.
+name: myera
+
+services:
+  web:
+    image: ghcr.io/ynwad00gal/myera-web:latest
+    container_name: myera-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+    labels:
+      net.unraid.docker.webui: "http://[IP]:[PORT:3000]/"

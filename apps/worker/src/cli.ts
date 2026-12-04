@@ -5,6 +5,7 @@
 //   backfill-results  finished seasons' results from openfootball (then frozen)
 //   backfill-scorers  finished seasons' goal scorers from Wikipedia
 //   backfill-appearances  league appearances per player from the same articles
+//   sync-current [--live]  current season from football-data.org (needs FOOTBALL_DATA_TOKEN)
 //   rebuild-stats     recompute every season's table from stored matches
 //   setup             migrate + seed + backfill-results + backfill-scorers + backfill-appearances
 //   serve             container mode: migrate, then run the daily jobs on a schedule
@@ -13,6 +14,7 @@ import { createDb, runMigrations } from "@myera/db";
 import { backfillResults } from "./jobs/backfill-results.ts";
 import { backfillScorers } from "./jobs/backfill-scorers.ts";
 import { backfillAppearances } from "./jobs/backfill-appearances.ts";
+import { syncCurrentSeason } from "./jobs/sync-current.ts";
 import { allSeasonIds, rebuildTeamSeasonStats } from "./jobs/rebuild-stats.ts";
 import { seed } from "./jobs/seed.ts";
 import { withIngestRun } from "./run.ts";
@@ -25,13 +27,14 @@ const { positionals, values } = parseArgs({
     to: { type: "string" },
     force: { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
+    live: { type: "boolean", default: false },
   },
 });
 const command = positionals[0];
 const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
 const backfillOpts = { from: num(values.from), to: num(values.to), force: values.force, dryRun: values["dry-run"] };
 
-const COMMANDS = ["migrate", "seed", "backfill-results", "backfill-scorers", "backfill-appearances", "rebuild-stats", "setup", "serve"];
+const COMMANDS = ["migrate", "seed", "backfill-results", "backfill-scorers", "backfill-appearances", "sync-current", "rebuild-stats", "setup", "serve"];
 if (!command || !COMMANDS.includes(command)) {
   console.error(`unknown command: ${command ?? "(none)"}
 commands: ${COMMANDS.join(" | ")}`);
@@ -56,6 +59,10 @@ try {
       break;
     case "backfill-appearances":
       await withIngestRun(db, "backfill-appearances", (ctx) => backfillAppearances(ctx, backfillOpts));
+      await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx));
+      break;
+    case "sync-current":
+      await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx, { mode: values.live ? "live" : "full" }));
       break;
     case "rebuild-stats":
       await withIngestRun(db, "rebuild-stats", async (ctx) =>
@@ -68,6 +75,7 @@ try {
       await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
       await withIngestRun(db, "backfill-scorers", (ctx) => backfillScorers(ctx, backfillOpts));
       await withIngestRun(db, "backfill-appearances", (ctx) => backfillAppearances(ctx, backfillOpts));
+      await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx));
       break;
     case "serve":
       await serve(db);

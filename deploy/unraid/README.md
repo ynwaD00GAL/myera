@@ -14,12 +14,17 @@ The database is `myera` (owner `myera_app`) in the existing `postgresql18` conta
 
 ## Secrets
 
-The stack's ENV file (`/boot/config/plugins/compose.manager/projects/myera/.env`) holds one line,
-copied from [`.env.example`](.env.example) with the real password:
+The stack's ENV file (`/boot/config/plugins/compose.manager/projects/myera/.env`) holds two lines,
+copied from [`.env.example`](.env.example) with the real values:
 
 ```
 DATABASE_URL=postgres://myera_app:PASSWORD@192.168.4.30:5432/myera
+FOOTBALL_DATA_TOKEN=YOUR_TOKEN
 ```
+
+`FOOTBALL_DATA_TOKEN` (free, from football-data.org) is for the current season: fixtures, live
+scores every 2 minutes during matches, and a full sync every 6 hours. Without it the worker logs
+"FOOTBALL_DATA_TOKEN is not set" and carries on with the historical data.
 
 It never goes in `compose.yaml` or in git.
 

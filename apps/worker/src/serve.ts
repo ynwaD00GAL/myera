@@ -3,6 +3,7 @@ import { backfillResults } from "./jobs/backfill-results.ts";
 import { backfillScorers } from "./jobs/backfill-scorers.ts";
 import { backfillAppearances } from "./jobs/backfill-appearances.ts";
 import { seed } from "./jobs/seed.ts";
+import { nextPoll, syncCurrentSeason } from "./jobs/sync-current.ts";
 import { withIngestRun } from "./run.ts";
 import { nextDailyRun } from "./schedule.ts";
 
@@ -13,6 +14,10 @@ import { nextDailyRun } from "./schedule.ts";
  * Daily jobs today: `seed` (moves the season on in July), `backfill-results` and
  * `backfill-scorers`, `backfill-appearances`, which only fetch seasons not yet loaded, so normally it makes no
  * requests at all. A failed job is logged in ingest_runs and retried next day.
+ *
+ * In between, the current season is synced from football-data.org (if FOOTBALL_DATA_TOKEN
+ * is set): every 2 minutes while matches are on, before each kick-off, and a full sync
+ * (all fixtures + standings check) at least every 6 hours.
  */
 export async function serve(db: Db, dailyAt = process.env.WORKER_DAILY_AT ?? "04:00"): Promise<void> {
   nextDailyRun(dailyAt); // validate early
@@ -40,17 +45,35 @@ export async function serve(db: Db, dailyAt = process.env.WORKER_DAILY_AT ?? "04
     }
   };
 
+  const current = async (mode: "live" | "full") => {
+    try {
+      await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx, { mode }));
+    } catch (e) {
+      console.error("[serve] current-season sync failed:", e instanceof Error ? e.message : e);
+    }
+  };
+
   await daily();
+  await current("full");
+  let nextDaily = nextDailyRun(dailyAt);
+  let poll = await nextPoll(db);
+  console.log(`[serve] next daily run at ${nextDaily.toISOString()}`);
   while (!stopping) {
-    const next = nextDailyRun(dailyAt);
-    console.log(`[serve] next run at ${next.toISOString()}`);
+    const at = Math.min(nextDaily.getTime(), poll.at.getTime());
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, next.getTime() - Date.now());
+      const timer = setTimeout(resolve, Math.max(0, at - Date.now()));
       wake = () => {
         clearTimeout(timer);
         resolve();
       };
     });
-    if (!stopping) await daily();
+    if (stopping) break;
+    if (Date.now() >= nextDaily.getTime()) {
+      await daily();
+      nextDaily = nextDailyRun(dailyAt);
+      console.log(`[serve] next daily run at ${nextDaily.toISOString()}`);
+    }
+    if (Date.now() >= poll.at.getTime()) await current(poll.mode);
+    poll = await nextPoll(db).catch(() => ({ at: new Date(Date.now() + 10 * 60_000), mode: "full" as const }));
   }
 }

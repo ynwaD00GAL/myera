@@ -135,7 +135,9 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - ✅ `apps/worker` CLI: `pnpm --filter @myera/worker worker <migrate|seed|backfill-results|rebuild-stats|setup> [--from --to --force --dry-run]`. Every run is logged in `ingest_runs`.
 - ✅ **Results backfill done (2026-12-03):** 1992-93 → 2025-26, 13,166 matches, all 34 seasons validated (club count, full double round-robin, dates, scores) and frozen. 34 requests to GitHub in total; reruns cost zero. Every champion and points total matches the record, as do the four deductions (Middlesbrough 1996-97, Portsmouth 2009-10, Everton and Forest 2023-24). Half-time scores: 1998-99 and 2000-01 onward (the files omit 0-0 half-times on 0-0 matches; filled in).
 - ✅ Worker image `ghcr.io/ynwad00gal/myera-worker:latest` (Dockerfile target `worker`; Node runs the TypeScript directly). Container mode `serve`: migrate on start, then daily jobs at `WORKER_DAILY_AT` (UTC, default 04:00): `seed` + `backfill-results` (no requests while every finished season is frozen). `docker.yml` builds both images, smoke-tests each, and only then pushes. Added to `deploy/unraid/compose.yaml`.
-- ⏳ Remaining: add the worker service to the Unraid stack, nightly backups.
+- ✅ Worker running on Unraid (2026-12-04): migrated, seeded, found all 34 seasons frozen, waiting for 04:00 UTC.
+- ✅ Nightly backups: `myera-backup` container (`postgres:18-alpine`) dumps to `/mnt/user/backups/myera` at 03:30 UTC, keeps 14 days. First dump 308 KB; **test restore into a scratch database succeeded 2026-12-04**. Procedures: [`deploy/unraid/README.md`](deploy/unraid/README.md).
+- **Phase 1 complete.** Later: off-site copy of the backups.
 - Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
 - Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
 - **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.

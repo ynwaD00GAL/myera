@@ -22,6 +22,8 @@ export interface GetOptions {
    */
   maxAgeMs?: number;
   headers?: Record<string, string>;
+  /** Validate a 200 body before caching it; rejected bodies are retried, then the call fails. */
+  accept?: (body: string) => boolean;
 }
 
 export interface SourceClientOptions {
@@ -84,7 +86,17 @@ export class SourceClient {
     const headers: Record<string, string> = { "user-agent": USER_AGENT, ...options.headers };
     if (cached?.etag) headers["if-none-match"] = cached.etag;
 
-    const res = await this.#fetchPolitely(url, headers);
+    let res = await this.#fetchPolitely(url, headers);
+    let body: string | undefined;
+    // Some APIs report errors inside a 200 (e.g. Wikipedia's maxlag): never cache those.
+    for (let attempt = 1; options.accept && res.status === 200; attempt++) {
+      body = await res.text();
+      if (options.accept(body)) break;
+      if (attempt > this.#opts.maxRetries) throw new Error(`${this.#source}: unusable response for ${url}: ${body.slice(0, 200)}`);
+      await this.#opts.sleep(Math.max(this.#opts.minIntervalMs, 1000) * 2 ** attempt);
+      res = await this.#fetchPolitely(url, headers);
+      body = undefined;
+    }
 
     if (res.status === 304 && cached) {
       // Unchanged: record that we checked, without storing the body again.
@@ -96,7 +108,7 @@ export class SourceClient {
       return { status: cached.httpStatus, body: cached.body, fromCache: true, payloadId: row!.id };
     }
 
-    const body = await res.text();
+    body ??= await res.text();
     if (!CACHEABLE.has(res.status)) {
       throw new Error(`${this.#source}: HTTP ${res.status} for ${url}`);
     }

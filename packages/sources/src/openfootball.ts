@@ -59,8 +59,12 @@ export function parseOpenfootball(text: string, seasonStartYear: number): Openfo
     const d = DATE_RE.exec(line);
     if (d) {
       const month = MONTHS[d[1]!.toLowerCase().slice(0, 3)]!;
-      const year = d[3] ? Number(d[3]) : month >= 7 ? seasonStartYear : seasonStartYear + 1;
-      date = `${year}-${String(month).padStart(2, "0")}-${d[2]!.padStart(2, "0")}`;
+      let year = d[3] ? Number(d[3]) : month >= 7 ? seasonStartYear : seasonStartYear + 1;
+      const fmt = (y: number) => `${y}-${String(month).padStart(2, "0")}-${d[2]!.padStart(2, "0")}`;
+      // Files are in date order: a yearless date that would jump back months is in the
+      // next year (e.g. the July 2020 restart of 2019-20).
+      if (!d[3] && date && Date.parse(fmt(year)) < Date.parse(date) - 60 * 86_400_000) year++;
+      date = fmt(year);
       continue;
     }
 

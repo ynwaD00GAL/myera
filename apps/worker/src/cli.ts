@@ -3,12 +3,16 @@
 //   migrate           apply database migrations
 //   seed              competition, seasons, clubs, points deductions
 //   backfill-results  finished seasons' results from openfootball (then frozen)
+//   backfill-scorers  finished seasons' goal scorers from Wikipedia
+//   backfill-appearances  league appearances per player from the same articles
 //   rebuild-stats     recompute every season's table from stored matches
-//   setup             migrate + seed + backfill-results
+//   setup             migrate + seed + backfill-results + backfill-scorers + backfill-appearances
 //   serve             container mode: migrate, then run the daily jobs on a schedule
 import { parseArgs } from "node:util";
 import { createDb, runMigrations } from "@myera/db";
 import { backfillResults } from "./jobs/backfill-results.ts";
+import { backfillScorers } from "./jobs/backfill-scorers.ts";
+import { backfillAppearances } from "./jobs/backfill-appearances.ts";
 import { allSeasonIds, rebuildTeamSeasonStats } from "./jobs/rebuild-stats.ts";
 import { seed } from "./jobs/seed.ts";
 import { withIngestRun } from "./run.ts";
@@ -27,7 +31,7 @@ const command = positionals[0];
 const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
 const backfillOpts = { from: num(values.from), to: num(values.to), force: values.force, dryRun: values["dry-run"] };
 
-const COMMANDS = ["migrate", "seed", "backfill-results", "rebuild-stats", "setup", "serve"];
+const COMMANDS = ["migrate", "seed", "backfill-results", "backfill-scorers", "backfill-appearances", "rebuild-stats", "setup", "serve"];
 if (!command || !COMMANDS.includes(command)) {
   console.error(`unknown command: ${command ?? "(none)"}
 commands: ${COMMANDS.join(" | ")}`);
@@ -47,6 +51,12 @@ try {
     case "backfill-results":
       await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
       break;
+    case "backfill-scorers":
+      await withIngestRun(db, "backfill-scorers", (ctx) => backfillScorers(ctx, backfillOpts));
+      break;
+    case "backfill-appearances":
+      await withIngestRun(db, "backfill-appearances", (ctx) => backfillAppearances(ctx, backfillOpts));
+      break;
     case "rebuild-stats":
       await withIngestRun(db, "rebuild-stats", async (ctx) =>
         ctx.count({ rowsWritten: await rebuildTeamSeasonStats(db, await allSeasonIds(db)) }),
@@ -56,6 +66,8 @@ try {
       await runMigrations(db);
       console.log("seeded", await seed(db));
       await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
+      await withIngestRun(db, "backfill-scorers", (ctx) => backfillScorers(ctx, backfillOpts));
+      await withIngestRun(db, "backfill-appearances", (ctx) => backfillAppearances(ctx, backfillOpts));
       break;
     case "serve":
       await serve(db);

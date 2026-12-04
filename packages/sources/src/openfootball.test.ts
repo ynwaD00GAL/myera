@@ -24,3 +24,10 @@ describe("openfootball", () => {
     expect(m).toEqual([{ date: "1992-08-15", home: "Arsenal", away: "Norwich City", score: [2, 4], halfTime: null }]);
   });
 });
+
+describe("openfootball year inference", () => {
+  it("rolls yearless dates forward when they would go back in time (July 2020 restart)", () => {
+    const m = parseOpenfootball("Sat Mar 7\n  Liverpool  2-1  Bournemouth\nSun Jun 21\n  Everton  0-0  Liverpool\nThu Jul 2\n  Man City  4-0  Liverpool", 2019);
+    expect(m.map((x) => x.date)).toEqual(["2020-03-07", "2020-06-21", "2020-07-02"]);
+  });
+});

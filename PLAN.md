@@ -144,6 +144,18 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - Nightly `pg_dump` to the Unraid array, and a tested restore.
 
 ### Phase 2: Data layer
+
+**Status 2026-12-04: goal scorers done (Wikipedia).**
+- `backfill-scorers` job: one MediaWiki API request per season fetches all ~20 club-season articles; parses `{{Football box}}`, `{{Fb match2}}` and results tables (row-header dates, Score vs Result columns, linked venues, URL-wrapped scores). Each parsed match is linked to the stored openfootball match by opponent + date (±3 days) and must agree on the score; a team's scorers are kept **only if their count equals its goals**, preferring lists with minutes, then the club's own article (every match appears in two articles).
+- Players are keyed by Wikipedia article title with redirects resolved (50 titles per request); 3,002 players.
+- Result: 34,888 goal events for 35,478 goals (**98.3% credited**), 2,275 penalties, 1,137 own goals; all 682 club articles found; 75 requests in total. Most seasons 99–100%; weakest 1998-99/2003-04 (~93%) and 2009-10 (~94%; Spurs' article is prose). Minutes: complete from 2009-10.
+- Check against the official all-time list: Kane 213, Agüero 184, Henry 175 exact; Shearer 258 (260), Cole 184 (187), Rooney 201 (208), Lampard 168 (177), Fowler 157 (163), Defoe 154 (162). The shortfalls are matches where neither article's scorers add up, so they are left blank rather than guessed.
+- `player_team_season_stats` now holds goals and penalty goals per player per team per season (other columns null until apps tables / ESPN). `season_coverage.scorers` is `partial` for 22 seasons, `full` for 12.
+- Fixed on the way: openfootball files omit years, so the July 2020 restart of 2019-20 had been stored as July 2019; dates now roll forward when they would go back in time, and every stored date was re-checked (no other season affected).
+- ✅ **Appearances (2026-12-04):** `backfill-appearances` reads the same cached articles' stats tables: `{{Efs player}}` / `{{Extended football squad player}}` templates and hand-written wikitables (multi-row headers expanded; League column chosen over League Cup/Total; cells "30(1)", "31 (1)", "20+1"). A club's table is accepted only if league starts sum to 11 × matches within ±2 (or plain totals fall in the possible range); "a(b)" is read as starts(subs) or total(subs), whichever fits. Result: **464 of 686 club-seasons**, 12,566 player rows, 4,544 players in total; starts per club-season 416–418 (462 in 22-club seasons). Spot check 1996-97 Man Utd matches the article (Neville 30+1, Irwin 29+2, Schmeichel 36). Weakest: 1992-95 and 2016-19 (other table layouts or no table). Only 47 new requests (player redirects).
+- Note: a player with appearances but no goal events has `goals` null, not 0; the UI should show 0 when that season's scorers coverage is full for the club.
+- Next for player stats: ESPN lineups from 2001-02 (exact appearances and minutes for every club, filling the gaps above).
+
 - Drizzle schema and migrations. Source adapters with rate limiting and the raw cache.
 - Historical backfill from 1992-93, then freeze those seasons.
 - Table calculator, checked against the known final tables for every season.

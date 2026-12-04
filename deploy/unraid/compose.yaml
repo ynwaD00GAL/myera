@@ -5,6 +5,7 @@ name: myera
 services:
   web:
     image: ghcr.io/ynwad00gal/myera-web:latest
+    pull_policy: always  # Compose Up always fetches the newest image
     container_name: myera-web
     restart: unless-stopped
     ports:
@@ -19,6 +20,7 @@ services:
   # database migrations, then runs its daily jobs at WORKER_DAILY_AT (UTC).
   worker:
     image: ghcr.io/ynwad00gal/myera-worker:latest
+    pull_policy: always  # Compose Up always fetches the newest image
     container_name: myera-worker
     restart: unless-stopped
     environment:

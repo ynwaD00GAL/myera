@@ -1,5 +1,6 @@
 // Applies any pending migrations from ./drizzle. Safe to run repeatedly.
-import { createDb, runMigrations } from "./index.ts";
+import { createDb } from "./index.ts";
+import { runMigrations } from "./migrations.ts";
 
 const db = createDb(undefined, { max: 1 });
 try {

@@ -10,7 +10,8 @@
 //   setup             migrate + seed + backfill-results + backfill-scorers + backfill-appearances
 //   serve             container mode: migrate, then run the daily jobs on a schedule
 import { parseArgs } from "node:util";
-import { createDb, runMigrations } from "@myera/db";
+import { createDb } from "@myera/db";
+import { runMigrations } from "@myera/db/migrations";
 import { backfillResults } from "./jobs/backfill-results.ts";
 import { backfillScorers } from "./jobs/backfill-scorers.ts";
 import { backfillAppearances } from "./jobs/backfill-appearances.ts";

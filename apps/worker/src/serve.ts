@@ -1,4 +1,5 @@
-import { runMigrations, type Db } from "@myera/db";
+import type { Db } from "@myera/db";
+import { runMigrations } from "@myera/db/migrations";
 import { backfillResults } from "./jobs/backfill-results.ts";
 import { backfillScorers } from "./jobs/backfill-scorers.ts";
 import { backfillAppearances } from "./jobs/backfill-appearances.ts";

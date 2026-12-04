@@ -6,3 +6,4 @@ packages:
 allowBuilds:
   sharp: true          # image optimization in production (next/image)
   unrs-resolver: false
+  esbuild: true        # drizzle-kit bundles the schema with esbuild (postinstall only verifies its binary)

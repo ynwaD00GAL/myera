@@ -129,7 +129,9 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - ✅ pnpm 12 monorepo with `apps/web`: Next.js **16.5** (App Router, Tailwind 4, `cacheComponents`, standalone output) and a `/api/health` endpoint. Lint, typecheck and build pass locally, and the standalone server has been tested.
 - ✅ Dockerfile (pnpm build → `node:26-alpine` runtime, non-root, healthcheck). `ci.yml` runs lint, typecheck and build. `docker.yml` publishes `ghcr.io/ynwad00gal/myera-web:latest` on `main`.
 - Notes: in Next 16, `typecheck` must run `next typegen` first (route types are generated). Next 16 differs from older docs, so read `apps/web/node_modules/next/dist/docs/` before writing app code (see `apps/web/AGENTS.md`).
-- ⏳ Remaining: `packages/db` (Drizzle + migrations), `apps/worker`, Unraid Postgres setup + compose stack, backups.
+- ✅ Unraid: database `myera` owned by role `myera_app` in the existing `postgresql18` container, reached at `192.168.4.30:5432` on the LAN (no custom Docker network needed). Compose Manager Plus stack `myera` (from `deploy/unraid/compose.yaml`, password in the stack's `.env`) serves the app at `http://192.168.4.30:3000`.
+- ✅ `packages/db`: Drizzle 0.45 schema (19 tables, snake_case in Postgres), first migration `0000_init` applied to the Unraid database. Constraints checked: one match per pairing per season, no team playing itself, finished matches need a score, one primary team per user. Scripts: `pnpm --filter @myera/db generate | migrate | check:db | studio` (they read the repo-root `.env`).
+- ⏳ Remaining: `apps/worker` (and running migrations from it on start), nightly backups.
 - Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
 - Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
 - **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.

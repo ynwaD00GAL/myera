@@ -109,7 +109,11 @@ function SquadTable({ squad, goalsKnown }: { squad: SquadRow[]; goalsKnown: bool
           const goals = p.goals ?? (goalsKnown && p.appearances !== null ? 0 : null);
           return (
             <tr key={p.slug} className="border-b border-foreground/5">
-              <td className="py-1.5">{p.name}</td>
+              <td className="py-1.5">
+                <Link href={`/players/${p.slug}`} className="hover:underline">
+                  {p.name}
+                </Link>
+              </td>
               <td className="py-1.5 px-1 text-right">{p.appearances ?? dash}</td>
               <td className="hidden py-1.5 px-1 text-right sm:table-cell">{p.starts ?? dash}</td>
               <td className="hidden py-1.5 px-1 text-right sm:table-cell">{p.subAppearances ?? dash}</td>

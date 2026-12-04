@@ -43,7 +43,9 @@ async function SeasonContent({ label }: { label: string }) {
                 <li key={p.slug} className="flex items-baseline gap-2 border-b border-foreground/5 py-1.5">
                   <span className="w-6 text-right text-foreground/50">{i > 0 && scorers[i - 1]!.goals === p.goals ? "" : i + 1}</span>
                   <span className="flex-1">
-                    {p.name}
+                    <Link href={`/players/${p.slug}`} className="hover:underline">
+                      {p.name}
+                    </Link>
                     <span className="ml-1.5 text-xs text-foreground/50">
                       {p.clubs.map((c, j) => (
                         <span key={c.slug}>

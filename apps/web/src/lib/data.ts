@@ -424,3 +424,122 @@ export async function getEra(clubSlug: string, fromLabel: string): Promise<Era |
     appearancesPartial: !!coverage.rows[0]?.apps_partial,
   };
 }
+
+// ---------- Players ----------
+
+export interface PlayerSeason {
+  label: string;
+  club: { slug: string; name: string; shortName: string };
+  appearances: number | null;
+  starts: number | null;
+  subAppearances: number | null;
+  goals: number | null;
+  penaltyGoals: number | null;
+  scorersComplete: boolean;
+}
+
+export interface PlayerGame {
+  label: string;
+  date: string;
+  club: { slug: string; shortName: string };
+  opponent: { slug: string; shortName: string };
+  home: boolean;
+  for: number;
+  against: number;
+  goals: number;
+  minutes: string;
+}
+
+export interface Player {
+  slug: string;
+  name: string;
+  seasons: PlayerSeason[];
+  /** Matches where the player scored 2 or more. */
+  bigGames: PlayerGame[];
+}
+
+export async function getPlayer(slug: string): Promise<Player | null> {
+  "use cache";
+  cacheLife("hours");
+  const p = (await db().execute<{ id: number; slug: string; name: string }>(sql`select id, slug, name from players where slug = ${slug}`)).rows[0];
+  if (!p) return null;
+  const seasons = await db().execute<{ label: string; slug: string; name: string; short_name: string | null; appearances: number | null; starts: number | null; sub_appearances: number | null; goals: number | null; penalty_goals: number | null; scorers: string | null }>(sql`
+    select s.label, t.slug, t.name, t.short_name, x.appearances, x.starts, x.sub_appearances, x.goals, x.penalty_goals, c.scorers
+    from player_team_season_stats x join seasons s on s.id = x.season_id join teams t on t.id = x.team_id
+    left join season_coverage c on c.season_id = s.id
+    where x.player_id = ${p.id}
+    order by s.start_year, t.name`);
+  const games = await db().execute<{ label: string; date: string; c_slug: string; c_name: string; c_short: string | null; o_slug: string; o_name: string; o_short: string | null; home: boolean; f: number; a: number; goals: number; minutes: string | null }>(sql`
+    select s.label, m.match_date::text date, c.slug c_slug, c.name c_name, c.short_name c_short, o.slug o_slug, o.name o_name, o.short_name o_short,
+           m.home_team_id = e.team_id home,
+           case when m.home_team_id = e.team_id then m.home_score else m.away_score end f,
+           case when m.home_team_id = e.team_id then m.away_score else m.home_score end a,
+           count(*)::int goals,
+           string_agg(e.minute::text || '''' || case when e.type = 'penalty_goal' then ' pen' else '' end, ', ' order by e.minute)
+             filter (where e.minute is not null) minutes
+    from match_events e join matches m on m.id = e.match_id join seasons s on s.id = m.season_id
+    join teams c on c.id = e.team_id
+    join teams o on o.id = case when m.home_team_id = e.team_id then m.away_team_id else m.home_team_id end
+    where e.player_id = ${p.id} and e.type in ('goal', 'penalty_goal')
+    group by s.label, m.id, m.match_date, c.slug, c.name, c.short_name, o.slug, o.name, o.short_name, e.team_id
+    having count(*) >= 2
+    order by count(*) desc, m.match_date`);
+  return {
+    slug: p.slug,
+    name: p.name,
+    seasons: seasons.rows.map((x) => ({
+      label: x.label,
+      club: { slug: x.slug, name: x.name, shortName: short(x.name, x.short_name) },
+      appearances: x.appearances,
+      starts: x.starts,
+      subAppearances: x.sub_appearances,
+      goals: x.goals,
+      penaltyGoals: x.penalty_goals,
+      scorersComplete: x.scorers === "full",
+    })),
+    bigGames: games.rows.map((x) => ({
+      label: x.label,
+      date: x.date,
+      club: { slug: x.c_slug, shortName: short(x.c_name, x.c_short) },
+      opponent: { slug: x.o_slug, shortName: short(x.o_name, x.o_short) },
+      home: x.home,
+      for: x.f,
+      against: x.a,
+      goals: x.goals,
+      minutes: x.minutes ?? "",
+    })),
+  };
+}
+
+export interface PlayerHit {
+  slug: string;
+  name: string;
+  goals: number;
+  appearances: number;
+  clubs: string;
+  first: string;
+  last: string;
+}
+
+/** Name search, or (with no query) the all-time top scorers in our data. */
+export async function searchPlayers(q: string): Promise<PlayerHit[]> {
+  "use cache";
+  cacheLife("hours");
+  const term = q.trim();
+  // Accent-insensitive ("zivkovic" finds Živković) without the unaccent extension: lower() then translate() both sides.
+  const from = "áàâäãåçéèêëíìîïñóòôöõøúùûüýÿæœšžćčđłńśźżğış";
+  const to = "aaaaaaceeeeiiiinoooooouuuuyyaoszccdlnszzgis";
+  const where = term
+    ? sql`where translate(lower(p.name), ${from}, ${to}) like '%' || translate(lower(${term}), ${from}, ${to}) || '%'`
+    : sql``;
+  const r = await db().execute<PlayerHit & Record<string, unknown>>(sql`
+    select p.slug, p.name, coalesce(sum(x.goals), 0)::int goals, coalesce(sum(x.appearances), 0)::int appearances,
+           string_agg(distinct coalesce(t.short_name, t.name), ', ') clubs, min(s.label) first, max(s.label) last
+    from players p join player_team_season_stats x on x.player_id = p.id
+    join teams t on t.id = x.team_id join seasons s on s.id = x.season_id
+    ${where}
+    group by p.id, p.slug, p.name
+    order by goals desc, appearances desc, p.name
+    limit 50`);
+  return r.rows;
+}

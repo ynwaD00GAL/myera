@@ -217,7 +217,9 @@ function PlayerList({ players, unit }: { players: EraPlayer[]; unit: string }) {
         <li key={p.slug} className="flex items-baseline gap-2 border-b border-foreground/5 py-1.5">
           <span className="w-5 text-right text-foreground/50">{i > 0 && players[i - 1]!.value === p.value ? "" : i + 1}</span>
           <span className="flex-1">
-            {p.name}
+            <Link href={`/players/${p.slug}`} className="hover:underline">
+              {p.name}
+            </Link>
             <span className="ml-1.5 text-xs text-foreground/50">
               {p.first === p.last ? p.first : `${p.first.slice(0, 4)}–${p.last.slice(0, 2)}${p.last.slice(5)}`}
             </span>

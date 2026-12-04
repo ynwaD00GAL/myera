@@ -1,0 +1,60 @@
+// MyEra worker: the only part of MyEra that calls outside data sources.
+// Usage: node src/cli.ts <command> [--from=1992] [--to=2025] [--force] [--dry-run]
+//   migrate           apply database migrations
+//   seed              competition, seasons, clubs, points deductions
+//   backfill-results  finished seasons' results from openfootball (then frozen)
+//   rebuild-stats     recompute every season's table from stored matches
+//   setup             migrate + seed + backfill-results
+import { parseArgs } from "node:util";
+import { createDb, runMigrations } from "@myera/db";
+import { backfillResults } from "./jobs/backfill-results.ts";
+import { allSeasonIds, rebuildTeamSeasonStats } from "./jobs/rebuild-stats.ts";
+import { seed } from "./jobs/seed.ts";
+import { withIngestRun } from "./run.ts";
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    from: { type: "string" },
+    to: { type: "string" },
+    force: { type: "boolean", default: false },
+    "dry-run": { type: "boolean", default: false },
+  },
+});
+const command = positionals[0];
+const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+const backfillOpts = { from: num(values.from), to: num(values.to), force: values.force, dryRun: values["dry-run"] };
+
+const db = createDb();
+try {
+  switch (command) {
+    case "migrate":
+      await runMigrations(db);
+      console.log("migrations applied");
+      break;
+    case "seed":
+      console.log("seeded", await seed(db));
+      break;
+    case "backfill-results":
+      await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
+      break;
+    case "rebuild-stats":
+      await withIngestRun(db, "rebuild-stats", async (ctx) =>
+        ctx.count({ rowsWritten: await rebuildTeamSeasonStats(db, await allSeasonIds(db)) }),
+      );
+      break;
+    case "setup":
+      await runMigrations(db);
+      console.log("seeded", await seed(db));
+      await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
+      break;
+    default:
+      console.error(`unknown command: ${command ?? "(none)"}\ncommands: migrate | seed | backfill-results | rebuild-stats | setup`);
+      process.exitCode = 2;
+  }
+} catch (e) {
+  console.error(e instanceof Error ? e.message : e);
+  process.exitCode = 1;
+} finally {
+  await db.$client.end();
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@myera/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "worker": "node --env-file-if-exists=../../.env src/cli.ts"
+  },
+  "dependencies": {
+    "@myera/db": "workspace:*",
+    "@myera/sources": "workspace:*",
+    "@myera/stats": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

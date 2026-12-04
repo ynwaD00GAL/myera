@@ -19,3 +19,10 @@ export function createDb(
   const pool = new pg.Pool({ connectionString: url, max: options.max ?? 5 });
   return drizzle({ client: pool, schema, casing: "snake_case" });
 }
+
+/** Apply pending migrations from packages/db/drizzle. Safe to run repeatedly. */
+export async function runMigrations(db: Db): Promise<void> {
+  const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+  const { fileURLToPath } = await import("node:url");
+  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
+}

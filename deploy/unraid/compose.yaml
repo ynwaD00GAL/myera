@@ -14,3 +14,14 @@ services:
       DATABASE_URL: ${DATABASE_URL}
     labels:
       net.unraid.docker.webui: "http://[IP]:[PORT:3000]/"
+
+  # The only container that calls outside data sources. On start it applies
+  # database migrations, then runs its daily jobs at WORKER_DAILY_AT (UTC).
+  worker:
+    image: ghcr.io/ynwad00gal/myera-worker:latest
+    container_name: myera-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      WORKER_DAILY_AT: "04:00"

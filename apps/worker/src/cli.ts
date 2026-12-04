@@ -5,12 +5,14 @@
 //   backfill-results  finished seasons' results from openfootball (then frozen)
 //   rebuild-stats     recompute every season's table from stored matches
 //   setup             migrate + seed + backfill-results
+//   serve             container mode: migrate, then run the daily jobs on a schedule
 import { parseArgs } from "node:util";
 import { createDb, runMigrations } from "@myera/db";
 import { backfillResults } from "./jobs/backfill-results.ts";
 import { allSeasonIds, rebuildTeamSeasonStats } from "./jobs/rebuild-stats.ts";
 import { seed } from "./jobs/seed.ts";
 import { withIngestRun } from "./run.ts";
+import { serve } from "./serve.ts";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -24,6 +26,13 @@ const { positionals, values } = parseArgs({
 const command = positionals[0];
 const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
 const backfillOpts = { from: num(values.from), to: num(values.to), force: values.force, dryRun: values["dry-run"] };
+
+const COMMANDS = ["migrate", "seed", "backfill-results", "rebuild-stats", "setup", "serve"];
+if (!command || !COMMANDS.includes(command)) {
+  console.error(`unknown command: ${command ?? "(none)"}
+commands: ${COMMANDS.join(" | ")}`);
+  process.exit(2);
+}
 
 const db = createDb();
 try {
@@ -48,9 +57,9 @@ try {
       console.log("seeded", await seed(db));
       await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx, backfillOpts));
       break;
-    default:
-      console.error(`unknown command: ${command ?? "(none)"}\ncommands: migrate | seed | backfill-results | rebuild-stats | setup`);
-      process.exitCode = 2;
+    case "serve":
+      await serve(db);
+      break;
   }
 } catch (e) {
   console.error(e instanceof Error ? e.message : e);

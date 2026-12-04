@@ -141,6 +141,7 @@ export async function backfillResults(ctx: RunContext, opts: BackfillOptions = {
       touched.push(season.id);
     }
 
+    if (!done.length) ctx.log(`nothing to fetch: ${skipped.length} season(s) already frozen`);
     if (touched.length) ctx.count({ rowsWritten: await rebuildTeamSeasonStats(db, touched) });
   } finally {
     ctx.count({ requests: client.stats.requests, cacheHits: client.stats.cacheHits });

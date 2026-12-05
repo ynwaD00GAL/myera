@@ -141,6 +141,7 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - ✅ Off-site copy (2026-12-05): `myera-offsite` (`rclone/rclone:1`) copies the dumps to Google Drive (`gdrive:myera-backups`, scope `drive.file`) at 03:45 UTC and on start; never overwrites, keeps 60 days there and always the newest 7. Script tested against a stand-in for rclone (no config, normal pruning, stopped backups). One-time setup and restore-from-Drive steps in the Unraid README.
 - Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
 - Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
+- ✅ **Web tests (2026-12-05):** `apps/web/test/` has a made-up four-club league (`fixture.ts`, results worked out by hand). `pnpm test` runs every data function against it in PGlite (in-process Postgres, no server needed): tables, matches, scorers, assisters, squads, era, players, search, match pages. CI then seeds the same league into a throwaway Postgres 18, starts the built site and loads one page of every kind (`smoke.ts`), failing on an error status, a crashed render (streamed error digest), missing content, or a missing page that doesn't show not-found. `seed.ts` refuses any database that already has seasons.
 - **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.
 - Nightly `pg_dump` to the Unraid array, and a tested restore.
 

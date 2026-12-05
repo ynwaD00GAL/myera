@@ -6,6 +6,7 @@ import { backfillAppearances } from "./jobs/backfill-appearances.ts";
 import { backfillLineups } from "./jobs/backfill-lineups.ts";
 import { seed } from "./jobs/seed.ts";
 import { nextPoll, syncCurrentSeason } from "./jobs/sync-current.ts";
+import { syncCurrentScorers } from "./jobs/sync-current-scorers.ts";
 import { withIngestRun } from "./run.ts";
 import { nextDailyRun } from "./schedule.ts";
 
@@ -19,7 +20,8 @@ import { nextDailyRun } from "./schedule.ts";
  *
  * In between, the current season is synced from football-data.org (if FOOTBALL_DATA_TOKEN
  * is set): every 2 minutes while matches are on, before each kick-off, and a full sync
- * (all fixtures + standings check) at least every 6 hours.
+ * (all fixtures + standings check) at least every 6 hours, each followed by the current
+ * season's goal scorers from Wikipedia (articles refetched only if over 3 hours old).
  */
 export async function serve(db: Db, dailyAt = process.env.WORKER_DAILY_AT ?? "04:00"): Promise<void> {
   nextDailyRun(dailyAt); // validate early
@@ -54,6 +56,14 @@ export async function serve(db: Db, dailyAt = process.env.WORKER_DAILY_AT ?? "04
       await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx, { mode }));
     } catch (e) {
       console.error("[serve] current-season sync failed:", e instanceof Error ? e.message : e);
+    }
+    // Scorers after each full sync: Wikipedia articles are refetched at most every 3 hours.
+    if (mode === "full") {
+      try {
+        await withIngestRun(db, "sync-current-scorers", (ctx) => syncCurrentScorers(ctx));
+      } catch (e) {
+        console.error("[serve] current-season scorers failed:", e instanceof Error ? e.message : e);
+      }
     }
   };
 

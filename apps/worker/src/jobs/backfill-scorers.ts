@@ -44,8 +44,9 @@ const DAY = 86_400_000;
 const dayDiff = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY;
 
 /** Fetch the club-season articles for one season: one request for all clubs, plus one for fallbacks. */
-export async function fetchSeasonArticles(client: SourceClient, clubs: { slug: string }[], startYear: number) {
+export async function fetchSeasonArticles(client: SourceClient, clubs: { slug: string }[], startYear: number, maxAgeMs = Number.POSITIVE_INFINITY) {
   const articles = new Map<string, string>(); // slug -> wikitext
+  const requestKeys: string[] = [];
   let pending = clubs.map((c) => ({ slug: c.slug, titles: seasonArticleTitles(c.slug, startYear) }));
   for (let attempt = 0; pending.length && attempt < 3; attempt++) {
     const ask = pending.filter((p) => p.titles[attempt]).map((p) => ({ slug: p.slug, title: p.titles[attempt]! }));
@@ -54,7 +55,9 @@ export async function fetchSeasonArticles(client: SourceClient, clubs: { slug: s
     const finalTitle = new Map<string, string>();
     let rvcontinue: string | undefined;
     do {
-      const res = await client.get(wikiContentUrl(ask.map((a) => a.title), rvcontinue), { accept: isWikiApiOk });
+      const url = wikiContentUrl(ask.map((a) => a.title), rvcontinue);
+      requestKeys.push(url);
+      const res = await client.get(url, { accept: isWikiApiOk, maxAgeMs });
       const q = parseWikiQuery(res.body, ask.map((a) => a.title));
       for (const [k, v] of q.content) content.set(k, v);
       for (const [k, v] of q.finalTitle) finalTitle.set(k, v);
@@ -66,7 +69,7 @@ export async function fetchSeasonArticles(client: SourceClient, clubs: { slug: s
     }
     pending = pending.filter((p) => !articles.has(p.slug));
   }
-  return { articles, missing: pending.map((p) => p.slug) };
+  return { articles, missing: pending.map((p) => p.slug), requestKeys };
 }
 
 /** Tie a parsed match to the stored league match, or null when it isn't one (cups, friendlies, mismatches). */
@@ -171,113 +174,10 @@ export async function backfillScorers(ctx: RunContext, opts: ScorerOptions = {})
 
     for (const season of seasonRows) {
       if (season.scorers && season.scorers !== "none" && !opts.force) continue;
-
-      const clubs = await db
-        .select({ id: teams.id, slug: teams.slug })
-        .from(teamSeasons)
-        .innerJoin(teams, eq(teams.id, teamSeasons.teamId))
-        .where(eq(teamSeasons.seasonId, season.id));
-      const idBySlug = new Map(clubs.map((c) => [c.slug, c.id]));
-      const dbMatches: DbMatch[] = (
-        await db
-          .select({ id: matches.id, home: matches.homeTeamId, away: matches.awayTeamId, date: matches.matchDate, hs: matches.homeScore, as: matches.awayScore })
-          .from(matches)
-          .where(and(eq(matches.seasonId, season.id), eq(matches.status, "finished")))
-      ).map((m) => ({ ...m, hs: m.hs!, as: m.as! }));
-      if (!clubs.length || !dbMatches.length) throw new Error(`${season.label}: no results stored; run backfill-results first`);
-
-      const { articles, missing } = await fetchSeasonArticles(client, clubs, season.startYear);
-
-      // match id -> side -> candidate scorer lists
-      const cands = new Map<number, Record<Side, Candidate[]>>();
-      const offer = (matchId: number, side: Side, c: Candidate) => {
-        const e = cands.get(matchId) ?? { home: [], away: [] };
-        e[side].push(c);
-        cands.set(matchId, e);
-      };
-      const perClub: Record<string, number> = {};
-      for (const club of clubs) {
-        const wt = articles.get(club.slug);
-        if (!wt) continue;
-        const parsed = parseClubSeasonArticle(wt, season.startYear, (n) => findTeam(n)?.slug === club.slug);
-        let linked = 0;
-        for (const pm of parsed) {
-          const oppId = idBySlug.get(findTeam(pm.opponent)?.slug ?? "");
-          if (oppId === undefined) continue;
-          const link = linkToLeagueMatch(pm, club.id, oppId, dbMatches);
-          if (!link) continue;
-          linked++;
-          const own: Side = link.clubIsHome ? "home" : "away";
-          offer(link.match.id, own, { goals: pm.clubScorers, fromOwnArticle: true });
-          if (pm.oppScorers) offer(link.match.id, own === "home" ? "away" : "home", { goals: pm.oppScorers, fromOwnArticle: false });
-        }
-        perClub[club.slug] = linked;
-        if (process.env.DEBUG_SCORERS && linked < (clubs.length - 1) * 2) ctx.log(`  ${club.slug}: ${linked} league matches linked of ${(clubs.length - 1) * 2} (${parsed.length} parsed)`);
-      }
-
-      // Decide each side of each match.
-      type Chosen = { match: DbMatch; side: Side; goals: WikiGoal[] };
-      const chosen: Chosen[] = [];
-      let sides = 0;
-      let coveredSides = 0;
-      let goalsTotal = 0;
-      let goalsCredited = 0;
-      for (const m of dbMatches) {
-        for (const side of ["home", "away"] as const) {
-          const g = side === "home" ? m.hs : m.as;
-          sides++;
-          goalsTotal += g;
-          const pick = chooseSide(cands.get(m.id)?.[side] ?? [], g);
-          if (pick) {
-            coveredSides++;
-            goalsCredited += g;
-            if (pick.length) chosen.push({ match: m, side, goals: pick });
-          }
-        }
-      }
-
-      const targets = new Set(chosen.flatMap((c) => c.goals.filter((g) => g.linked).map((g) => g.player)));
-      const withMinutes = chosen.flatMap((c) => c.goals).filter((g) => g.minute !== null).length;
-      const creditedEvents = chosen.reduce((n, c) => n + c.goals.length, 0);
-      const pct = (a: number, b: number) => (b ? Math.round((1000 * a) / b) / 10 : 100);
-      const row = {
-        season: season.label,
-        articles: articles.size,
-        missing: missing.join(",") || undefined,
-        sidesCovered: `${pct(coveredSides, sides)}%`,
-        goalsCredited: `${pct(goalsCredited, goalsTotal)}%`,
-        withMinutes: `${pct(withMinutes, creditedEvents)}%`,
-      };
-      summary.push(row);
-      ctx.log(`${season.label}: ${articles.size}/${clubs.length} articles, sides ${row.sidesCovered}, goals credited ${row.goalsCredited}, minutes ${row.withMinutes}${missing.length ? `, missing: ${missing.join(", ")}` : ""}`);
-      if (opts.dryRun) continue;
-
-      const playerIds = await resolvePlayers(db, client, targets, false);
-      const events = chosen.flatMap(({ match, side, goals }) => {
-        const team = side === "home" ? match.home : match.away;
-        const other = side === "home" ? match.away : match.home;
-        return goals.map((g) => ({
-          matchId: match.id,
-          type: g.ownGoal ? ("own_goal" as const) : g.penalty ? ("penalty_goal" as const) : ("goal" as const),
-          teamId: g.ownGoal ? other : team,
-          playerId: g.linked ? (playerIds.get(g.player) ?? null) : null,
-          playerNameRaw: g.player,
-          minute: g.minute,
-          addedTime: g.addedTime,
-          source: "wikipedia" as const,
-        }));
-      });
-
-      const level = (a: number, b: number) => (b === 0 || a === b ? "full" : a === 0 ? "none" : "partial") as "full" | "none" | "partial";
-      await db.transaction(async (tx) => {
-        const ids = dbMatches.map((m) => m.id);
-        await tx.delete(matchEvents).where(and(inArray(matchEvents.matchId, ids), eq(matchEvents.source, "wikipedia"), sql`${matchEvents.type} in ('goal','penalty_goal','own_goal')`));
-        for (let i = 0; i < events.length; i += 1000) await tx.insert(matchEvents).values(events.slice(i, i + 1000));
-        const cov = { scorers: level(coveredSides, sides), scorerMinutes: level(withMinutes, creditedEvents) };
-        await tx.insert(seasonCoverage).values({ seasonId: season.id, ...cov }).onConflictDoUpdate({ target: seasonCoverage.seasonId, set: cov });
-      });
-      ctx.count({ rowsWritten: events.length });
-      touched.push(season.id);
+      const r = await scoreSeason(ctx, client, season, { dryRun: opts.dryRun });
+      if (!r) continue;
+      summary.push(r.row);
+      if (r.written !== null) touched.push(season.id);
     }
 
     if (touched.length) ctx.count({ rowsWritten: await rebuildPlayerSeasonGoals(db, touched) });
@@ -286,4 +186,128 @@ export async function backfillScorers(ctx: RunContext, opts: ScorerOptions = {})
     Object.assign(ctx.details, { from, to, dryRun: !!opts.dryRun, seasons: summary });
   }
   return summary;
+}
+
+export interface ScoreSeasonOptions {
+  dryRun?: boolean;
+  /** How old cached articles may be (default: never refetch). */
+  maxAgeMs?: number;
+  /** Stop (return null) when every article came from the cache: nothing can have changed. */
+  onlyIfFetched?: boolean;
+}
+
+/**
+ * Parse one season's club articles and store the scorers of every side whose list
+ * adds up exactly to its goals (replacing that season's Wikipedia goal events).
+ * Returns the season summary and the events written (null on a dry run).
+ */
+export async function scoreSeason(ctx: RunContext, client: SourceClient, season: { id: number; startYear: number; label: string }, opts: ScoreSeasonOptions = {}) {
+  const { db } = ctx;
+  const clubs = await db
+    .select({ id: teams.id, slug: teams.slug })
+    .from(teamSeasons)
+    .innerJoin(teams, eq(teams.id, teamSeasons.teamId))
+    .where(eq(teamSeasons.seasonId, season.id));
+  const idBySlug = new Map(clubs.map((c) => [c.slug, c.id]));
+  const dbMatches: DbMatch[] = (
+    await db
+      .select({ id: matches.id, home: matches.homeTeamId, away: matches.awayTeamId, date: matches.matchDate, hs: matches.homeScore, as: matches.awayScore })
+      .from(matches)
+      .where(and(eq(matches.seasonId, season.id), eq(matches.status, "finished")))
+  ).map((m) => ({ ...m, hs: m.hs!, as: m.as! }));
+  if (!clubs.length || !dbMatches.length) throw new Error(`${season.label}: no results stored; run backfill-results first`);
+
+  const requestsBefore = client.stats.requests;
+  const { articles, missing, requestKeys } = await fetchSeasonArticles(client, clubs, season.startYear, opts.maxAgeMs);
+  if (opts.onlyIfFetched && client.stats.requests === requestsBefore) return null;
+
+  // match id -> side -> candidate scorer lists
+  const cands = new Map<number, Record<Side, Candidate[]>>();
+  const offer = (matchId: number, side: Side, c: Candidate) => {
+    const e = cands.get(matchId) ?? { home: [], away: [] };
+    e[side].push(c);
+    cands.set(matchId, e);
+  };
+  const perClub: Record<string, number> = {};
+  for (const club of clubs) {
+    const wt = articles.get(club.slug);
+    if (!wt) continue;
+    const parsed = parseClubSeasonArticle(wt, season.startYear, (n) => findTeam(n)?.slug === club.slug);
+    let linked = 0;
+    for (const pm of parsed) {
+      const oppId = idBySlug.get(findTeam(pm.opponent)?.slug ?? "");
+      if (oppId === undefined) continue;
+      const link = linkToLeagueMatch(pm, club.id, oppId, dbMatches);
+      if (!link) continue;
+      linked++;
+      const own: Side = link.clubIsHome ? "home" : "away";
+      offer(link.match.id, own, { goals: pm.clubScorers, fromOwnArticle: true });
+      if (pm.oppScorers) offer(link.match.id, own === "home" ? "away" : "home", { goals: pm.oppScorers, fromOwnArticle: false });
+    }
+    perClub[club.slug] = linked;
+    if (process.env.DEBUG_SCORERS && linked < (clubs.length - 1) * 2) ctx.log(`  ${club.slug}: ${linked} league matches linked of ${(clubs.length - 1) * 2} (${parsed.length} parsed)`);
+  }
+
+  // Decide each side of each match.
+  type Chosen = { match: DbMatch; side: Side; goals: WikiGoal[] };
+  const chosen: Chosen[] = [];
+  let sides = 0;
+  let coveredSides = 0;
+  let goalsTotal = 0;
+  let goalsCredited = 0;
+  for (const m of dbMatches) {
+    for (const side of ["home", "away"] as const) {
+      const g = side === "home" ? m.hs : m.as;
+      sides++;
+      goalsTotal += g;
+      const pick = chooseSide(cands.get(m.id)?.[side] ?? [], g);
+      if (pick) {
+        coveredSides++;
+        goalsCredited += g;
+        if (pick.length) chosen.push({ match: m, side, goals: pick });
+      }
+    }
+  }
+
+  const targets = new Set(chosen.flatMap((c) => c.goals.filter((g) => g.linked).map((g) => g.player)));
+  const withMinutes = chosen.flatMap((c) => c.goals).filter((g) => g.minute !== null).length;
+  const creditedEvents = chosen.reduce((n, c) => n + c.goals.length, 0);
+  const pct = (a: number, b: number) => (b ? Math.round((1000 * a) / b) / 10 : 100);
+  const row = {
+    season: season.label,
+    articles: articles.size,
+    missing: missing.join(",") || undefined,
+    sidesCovered: `${pct(coveredSides, sides)}%`,
+    goalsCredited: `${pct(goalsCredited, goalsTotal)}%`,
+    withMinutes: `${pct(withMinutes, creditedEvents)}%`,
+  };
+  ctx.log(`${season.label}: ${articles.size}/${clubs.length} articles, sides ${row.sidesCovered}, goals credited ${row.goalsCredited}, minutes ${row.withMinutes}${missing.length ? `, missing: ${missing.join(", ")}` : ""}`);
+  if (opts.dryRun) return { row, written: null, requestKeys };
+
+  const playerIds = await resolvePlayers(db, client, targets, false);
+  const events = chosen.flatMap(({ match, side, goals }) => {
+    const team = side === "home" ? match.home : match.away;
+    const other = side === "home" ? match.away : match.home;
+    return goals.map((g) => ({
+      matchId: match.id,
+      type: g.ownGoal ? ("own_goal" as const) : g.penalty ? ("penalty_goal" as const) : ("goal" as const),
+      teamId: g.ownGoal ? other : team,
+      playerId: g.linked ? (playerIds.get(g.player) ?? null) : null,
+      playerNameRaw: g.player,
+      minute: g.minute,
+      addedTime: g.addedTime,
+      source: "wikipedia" as const,
+    }));
+  });
+
+  const level = (a: number, b: number) => (b === 0 || a === b ? "full" : a === 0 ? "none" : "partial") as "full" | "none" | "partial";
+  await db.transaction(async (tx) => {
+    const ids = dbMatches.map((m) => m.id);
+    await tx.delete(matchEvents).where(and(inArray(matchEvents.matchId, ids), eq(matchEvents.source, "wikipedia"), sql`${matchEvents.type} in ('goal','penalty_goal','own_goal')`));
+    for (let i = 0; i < events.length; i += 1000) await tx.insert(matchEvents).values(events.slice(i, i + 1000));
+    const cov = { scorers: level(coveredSides, sides), scorerMinutes: level(withMinutes, creditedEvents) };
+    await tx.insert(seasonCoverage).values({ seasonId: season.id, ...cov }).onConflictDoUpdate({ target: seasonCoverage.seasonId, set: cov });
+  });
+  ctx.count({ rowsWritten: events.length });
+  return { row, written: events.length, requestKeys };
 }

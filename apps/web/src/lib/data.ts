@@ -547,3 +547,121 @@ export async function searchPlayers(q: string): Promise<PlayerHit[]> {
     limit 50`);
   return r.rows;
 }
+
+// ---------- Match ----------
+
+export interface MatchGoal {
+  side: "home" | "away";
+  type: "goal" | "penalty_goal" | "own_goal";
+  player: { slug: string | null; name: string };
+  minute: number | null;
+  addedTime: number | null;
+}
+
+export interface LineupPlayer {
+  slug: string;
+  name: string;
+  started: boolean;
+  shirtNumber: number | null;
+  position: string | null;
+  minutes: number | null;
+  subOn: number | null;
+  subOff: number | null;
+}
+
+export interface MatchMeeting {
+  label: string;
+  date: string;
+  home: { slug: string; shortName: string };
+  away: { slug: string; shortName: string };
+  homeScore: number;
+  awayScore: number;
+}
+
+export interface MatchDetail extends MatchRow {
+  season: SeasonInfo;
+  venue: string | null;
+  attendance: number | null;
+  referee: string | null;
+  goals: MatchGoal[];
+  /** Goals the scorer lists don't account for (incomplete sources). */
+  unknownGoals: { home: number; away: number };
+  lineups: { home: LineupPlayer[]; away: LineupPlayer[] } | null;
+  meetings: MatchMeeting[];
+}
+
+/** One match by season and the two club slugs: /seasons/2006-07/matches/liverpool-v-chelsea. */
+export async function getMatch(label: string, homeSlug: string, awaySlug: string): Promise<MatchDetail | null> {
+  "use cache";
+  const season = await getSeason(label);
+  if (!season) return null;
+  lifetime(season.status);
+  const r = await db().execute<{ id: number; matchday: number | null; date: string; kickoff_at: Date | string | null; status: MatchRow["status"]; home_id: number; h_name: string; h_short: string | null; away_id: number; a_name: string; a_short: string | null; hs: number | null; as: number | null; hht: number | null; aht: number | null; venue: string | null; attendance: number | null; referee: string | null }>(sql`
+    select m.id, m.matchday, m.match_date::text date, m.kickoff_at, m.status, m.home_team_id home_id, h.name h_name, h.short_name h_short,
+           m.away_team_id away_id, a.name a_name, a.short_name a_short, m.home_score hs, m.away_score "as",
+           m.home_half_time_score hht, m.away_half_time_score aht, m.venue, m.attendance, m.referee
+    from matches m join teams h on h.id = m.home_team_id join teams a on a.id = m.away_team_id
+    where m.season_id = ${season.id} and h.slug = ${homeSlug} and a.slug = ${awaySlug}`);
+  const m = r.rows[0];
+  if (!m) return null;
+
+  const events = await db().execute<{ type: MatchGoal["type"]; team_id: number; slug: string | null; name: string | null; raw: string | null; minute: number | null; added: number | null }>(sql`
+    select e.type, e.team_id, p.slug, p.name, e.player_name_raw raw, e.minute, e.added_time added
+    from match_events e left join players p on p.id = e.player_id
+    where e.match_id = ${m.id} and e.type in ('goal', 'penalty_goal', 'own_goal')
+    order by e.minute nulls last, e.added_time nulls first, e.id`);
+  const goals: MatchGoal[] = events.rows.map((e) => {
+    const forHome = e.type === "own_goal" ? e.team_id === m.away_id : e.team_id === m.home_id;
+    return { side: forHome ? "home" : "away", type: e.type, player: { slug: e.slug, name: e.name ?? e.raw ?? "Unknown" }, minute: e.minute, addedTime: e.added };
+  });
+  const count = (side: "home" | "away") => goals.filter((g) => g.side === side).length;
+
+  const apps = await db().execute<{ team_id: number; slug: string; name: string; started: boolean; shirt_number: number | null; position: string | null; minutes_played: number | null; sub_on_minute: number | null; sub_off_minute: number | null }>(sql`
+    select a.team_id, p.slug, p.name, a.started, a.shirt_number, a.position, a.minutes_played, a.sub_on_minute, a.sub_off_minute
+    from appearances a join players p on p.id = a.player_id
+    where a.match_id = ${m.id}
+    order by a.started desc, a.sub_on_minute nulls first,
+             case left(a.position, 1) when 'G' then 0 when 'D' then 1 when 'M' then 2 when 'F' then 3 else 4 end,
+             a.shirt_number nulls last, p.name`);
+  const lineup = (teamId: number): LineupPlayer[] =>
+    apps.rows
+      .filter((a) => a.team_id === teamId)
+      .map((a) => ({ slug: a.slug, name: a.name, started: a.started, shirtNumber: a.shirt_number, position: a.position, minutes: a.minutes_played, subOn: a.sub_on_minute, subOff: a.sub_off_minute }));
+
+  const meetings = await db().execute<{ label: string; date: string; h_slug: string; h_name: string; h_short: string | null; a_slug: string; a_name: string; a_short: string | null; hs: number; as: number }>(sql`
+    select s.label, m.match_date::text date, h.slug h_slug, h.name h_name, h.short_name h_short, a.slug a_slug, a.name a_name, a.short_name a_short,
+           m.home_score hs, m.away_score "as"
+    from matches m join seasons s on s.id = m.season_id join teams h on h.id = m.home_team_id join teams a on a.id = m.away_team_id
+    where m.status = 'finished' and m.id <> ${m.id}
+      and ((m.home_team_id = ${m.home_id} and m.away_team_id = ${m.away_id}) or (m.home_team_id = ${m.away_id} and m.away_team_id = ${m.home_id}))
+    order by m.match_date desc`);
+
+  return {
+    id: m.id,
+    matchday: m.matchday,
+    date: m.date,
+    kickoffAt: m.kickoff_at ? new Date(m.kickoff_at) : null,
+    status: m.status,
+    home: { slug: homeSlug, name: m.h_name, shortName: short(m.h_name, m.h_short) },
+    away: { slug: awaySlug, name: m.a_name, shortName: short(m.a_name, m.a_short) },
+    homeScore: m.hs,
+    awayScore: m.as,
+    homeHalfTime: m.hht,
+    awayHalfTime: m.aht,
+    season,
+    venue: m.venue,
+    attendance: m.attendance,
+    referee: m.referee,
+    goals,
+    unknownGoals: { home: Math.max(0, (m.hs ?? 0) - count("home")), away: Math.max(0, (m.as ?? 0) - count("away")) },
+    lineups: apps.rows.length ? { home: lineup(m.home_id), away: lineup(m.away_id) } : null,
+    meetings: meetings.rows.map((x) => ({
+      label: x.label,
+      date: x.date,
+      home: { slug: x.h_slug, shortName: short(x.h_name, x.h_short) },
+      away: { slug: x.a_slug, shortName: short(x.a_name, x.a_short) },
+      homeScore: x.hs,
+      awayScore: x.as,
+    })),
+  };
+}

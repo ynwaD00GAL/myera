@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { MatchRow } from "@/lib/data";
-import { formatDate, formatKickoff } from "@/lib/format";
+import { formatDate, formatKickoff, matchHref } from "@/lib/format";
 
 function Score({ m }: { m: MatchRow }) {
   if (m.status === "finished" || m.status === "live") {
@@ -32,10 +32,9 @@ export function MatchList({ matches, seasonLabel, club }: { matches: MatchRow[];
                 <Link href={`/seasons/${seasonLabel}/${m.home.slug}`} className={`truncate text-right hover:underline ${m.home.slug === club ? "font-semibold" : ""}`}>
                   {m.home.shortName}
                 </Link>
-                <span className="text-center">
+                <Link href={matchHref(seasonLabel, m.home.slug, m.away.slug)} className="rounded text-center hover:ring-1 hover:ring-foreground/30" aria-label={`${m.home.name} ${m.homeScore ?? ""}${m.status === "finished" || m.status === "live" ? "–" : " v "}${m.awayScore ?? ""} ${m.away.name}${m.status === "live" ? " (live)" : ""}, match details`}>
                   <Score m={m} />
-                  {m.status === "live" && <span className="sr-only"> (live)</span>}
-                </span>
+                </Link>
                 <Link href={`/seasons/${seasonLabel}/${m.away.slug}`} className={`truncate hover:underline ${m.away.slug === club ? "font-semibold" : ""}`}>
                   {m.away.shortName}
                 </Link>

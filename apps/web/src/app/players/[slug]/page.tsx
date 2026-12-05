@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card, Note, PageTitle, Skeleton } from "@/components/ui";
 import { getPlayer, type Player, type PlayerSeason } from "@/lib/data";
-import { formatDate } from "@/lib/format";
+import { formatDate, matchHref } from "@/lib/format";
 
 export async function generateMetadata({ params }: PageProps<"/players/[slug]">) {
   const p = await getPlayer((await params).slug);
@@ -131,7 +131,11 @@ async function PlayerContent({ slug }: { slug: string }) {
                     <div className="flex items-baseline gap-2">
                       <span className="w-20 font-semibold">{g.goals === 2 ? "2 goals" : g.goals === 3 ? "Hat-trick" : `${g.goals} goals`}</span>
                       <span className="flex-1 truncate">
-                        {g.club.shortName} {g.for}–{g.against} {g.home ? "v" : "at"}{" "}
+                        {g.club.shortName}{" "}
+                        <Link href={g.home ? matchHref(g.label, g.club.slug, g.opponent.slug) : matchHref(g.label, g.opponent.slug, g.club.slug)} className="hover:underline">
+                          {g.for}–{g.against}
+                        </Link>{" "}
+                        {g.home ? "v" : "at"}{" "}
                         <Link href={`/seasons/${g.label}/${g.opponent.slug}`} className="hover:underline">
                           {g.opponent.shortName}
                         </Link>

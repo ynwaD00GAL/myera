@@ -6,7 +6,7 @@ import { PositionChart } from "@/components/position-chart";
 import { Card, Note, PageTitle, Skeleton } from "@/components/ui";
 import { getEra, relegationPlaces, type Era, type EraMatch, type EraPlayer } from "@/lib/data";
 import { ERA_COOKIE, parseEraCookie } from "@/lib/era-cookie";
-import { formatDate, ordinal, signed } from "@/lib/format";
+import { formatDate, matchHref, ordinal, signed } from "@/lib/format";
 import { saveEra } from "../../actions";
 
 export default function EraDashboard({ params }: PageProps<"/era/[club]/[from]">) {
@@ -190,9 +190,9 @@ function MatchExtremes({ title, matches, club }: { title: string; matches: EraMa
       <ul className="text-sm tabular-nums">
         {matches.map((m) => (
           <li key={`${m.date}-${m.opponent.slug}`} className="flex items-baseline gap-2 border-b border-foreground/5 py-1">
-            <span className="w-10 font-semibold">
+            <Link href={m.home ? matchHref(m.label, club, m.opponent.slug) : matchHref(m.label, m.opponent.slug, club)} className="w-10 font-semibold hover:underline">
               {m.for}–{m.against}
-            </span>
+            </Link>
             <span className="flex-1 truncate">
               {m.home ? "v" : "at"}{" "}
               <Link href={`/seasons/${m.label}/${m.opponent.slug}`} className="hover:underline">

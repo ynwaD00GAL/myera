@@ -137,7 +137,8 @@ The User-Agent for every source is `<AppName>/<version> (+https://github.com/<yo
 - ✅ Worker image `ghcr.io/ynwad00gal/myera-worker:latest` (Dockerfile target `worker`; Node runs the TypeScript directly). Container mode `serve`: migrate on start, then daily jobs at `WORKER_DAILY_AT` (UTC, default 04:00): `seed` + `backfill-results` (no requests while every finished season is frozen). `docker.yml` builds both images, smoke-tests each, and only then pushes. Added to `deploy/unraid/compose.yaml`.
 - ✅ Worker running on Unraid (2026-12-04): migrated, seeded, found all 34 seasons frozen, waiting for 04:00 UTC.
 - ✅ Nightly backups: `myera-backup` container (`postgres:18-alpine`) dumps to `/mnt/user/backups/myera` at 03:30 UTC, keeps 14 days. First dump 308 KB; **test restore into a scratch database succeeded 2026-12-04**. Procedures: [`deploy/unraid/README.md`](deploy/unraid/README.md).
-- **Phase 1 complete.** Later: off-site copy of the backups.
+- **Phase 1 complete.**
+- ✅ Off-site copy (2026-12-05): `myera-offsite` (`rclone/rclone:1`) copies the dumps to Google Drive (`gdrive:myera-backups`, scope `drive.file`) at 03:45 UTC and on start; never overwrites, keeps 60 days there and always the newest 7. Script tested against a stand-in for rclone (no config, normal pruning, stopped backups). One-time setup and restore-from-Drive steps in the Unraid README.
 - Create the GitHub repo, the pnpm monorepo and the Next.js app, plus lint, test and type-check in CI.
 - Dockerfile (one image, two commands). GitHub Actions pushes to GHCR.
 - **Unraid:** create the `ynwa` database and user in your Postgres container, a `ynwa-net` Docker network, and a docker-compose stack (Compose Manager plugin). I'll write these steps out for you.

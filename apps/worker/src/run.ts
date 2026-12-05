@@ -46,3 +46,23 @@ export async function withIngestRun<T>(db: Db, job: string, fn: (ctx: RunContext
     throw e;
   }
 }
+
+/**
+ * Run `fn` only if no other process holds the named lock; returns null (without
+ * running it) when one does. A Postgres advisory lock on a dedicated connection:
+ * released when `fn` ends, or by Postgres if the process dies.
+ */
+export async function withJobLock<T>(db: Db, name: string, fn: () => Promise<T>): Promise<T | null> {
+  const conn = await db.$client.connect();
+  try {
+    const { rows } = await conn.query<{ ok: boolean }>("select pg_try_advisory_lock(hashtext($1)) ok", [name]);
+    if (!rows[0]?.ok) return null;
+    try {
+      return await fn();
+    } finally {
+      await conn.query("select pg_advisory_unlock(hashtext($1))", [name]);
+    }
+  } finally {
+    conn.release();
+  }
+}

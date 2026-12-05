@@ -17,7 +17,7 @@ import {
   UnknownTeamsError,
   type EspnLineupPlayer,
 } from "@myera/sources";
-import type { RunContext } from "../run.ts";
+import { withJobLock, type RunContext } from "../run.ts";
 import { currentSeasonStartYear } from "../seasons.ts";
 
 export interface LineupOptions {
@@ -77,6 +77,17 @@ function slugify(s: string): string {
  * sides have 11 starters and ESPN's score equals ours.
  */
 export async function backfillLineups(ctx: RunContext, opts: LineupOptions = {}) {
+  // Two runs at once (e.g. the server's daily run and a manual one) would race to create the same players.
+  const result = await withJobLock(ctx.db, "myera:backfill-lineups", () => runLineups(ctx, opts));
+  if (result === null) {
+    ctx.log("another backfill-lineups run is in progress; skipping");
+    ctx.details.skipped = "locked";
+    return [];
+  }
+  return result;
+}
+
+async function runLineups(ctx: RunContext, opts: LineupOptions) {
   const { db } = ctx;
   const from = Math.max(ESPN_FIRST_SEASON, opts.from ?? ESPN_FIRST_SEASON);
   const to = opts.to ?? currentSeasonStartYear() - 1;
@@ -230,11 +241,16 @@ export async function backfillLineups(ctx: RunContext, opts: LineupOptions = {})
           id = matchPlayerName(p.name, [...nearby.values()]);
         }
         if (id === null) {
-          let slug = slugify(p.name) || `player-${p.espnId}`;
-          for (let n = 2; slugs.has(slug); n++) slug = `${slugify(p.name)}-${n}`;
-          slugs.add(slug);
-          const [row] = await db.insert(players).values({ slug, name: p.name }).returning({ id: players.id });
-          id = row!.id;
+          const base = slugify(p.name) || `player-${p.espnId}`;
+          let slug = base;
+          for (let n = 2; slugs.has(slug); n++) slug = `${base}-${n}`;
+          // The slug may still be taken by a player created since this run started: try the next one.
+          for (let n = 2; id === null; n++) {
+            slugs.add(slug);
+            const [row] = await db.insert(players).values({ slug, name: p.name }).onConflictDoNothing({ target: players.slug }).returning({ id: players.id });
+            if (row) id = row.id;
+            else while (slugs.has(slug)) slug = `${base}-${n++}`;
+          }
           indexName(id, p.name);
         }
         await db.insert(playerSourceIds).values({ source: "espn", externalId: p.espnId, playerId: id }).onConflictDoNothing();

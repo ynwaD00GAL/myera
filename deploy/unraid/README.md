@@ -8,6 +8,7 @@ plugin as the stack `myera` (source: *Project folder*; override mode: *Automatic
 | `myera-web` | `ghcr.io/ynwad00gal/myera-web:latest` | The website, at `http://<server>:3000` |
 | `myera-worker` | `ghcr.io/ynwad00gal/myera-worker:latest` | The only part that calls outside data sources. Migrates the database on start, then runs daily jobs at `WORKER_DAILY_AT` (UTC) |
 | `myera-backup` | `postgres:18-alpine` | Nightly `pg_dump` of the database at `BACKUP_AT` (UTC), keeps `KEEP_DAYS` days |
+| `myera-offsite` | `rclone/rclone:1` | Copies the dumps to Google Drive at `OFFSITE_AT` (UTC), keeps `OFFSITE_KEEP_DAYS` days there (always the newest 7) |
 
 The database is `myera` (owner `myera_app`) in the existing `postgresql18` container, reached at
 `192.168.4.30:5432` on the LAN. **Never forward port 5432 on the router.**
@@ -46,7 +47,42 @@ into the stack's compose file (Edit Stack → Compose File) before Compose Up.
   Docker as root, fix it once from the Unraid terminal:
   `chown -R nobody:users /mnt/user/backups/myera && chmod -R u+rwX,g+rwX /mnt/user/backups/myera`
 - These copies live on the same server: they protect against mistakes and corruption, not against
-  losing the machine. An off-site copy is a later step.
+  losing the machine. `myera-offsite` copies them to Google Drive (below).
+
+## Off-site copy (Google Drive)
+
+`myera-offsite` runs once on start and daily at `OFFSITE_AT` (03:45 UTC, after the backup). It copies new
+dumps to the folder `myera-backups` in your Google Drive, never overwrites a copy there, and deletes Drive
+copies older than `OFFSITE_KEEP_DAYS` (60), always keeping the newest 7. About 20 MB a day, so roughly
+1–2 GB on Drive. It only needs rclone's config file; without it, it logs "no rclone config" and does nothing.
+
+**One-time setup** (the Google sign-in needs a browser, so the config is made on your PC):
+
+1. On the PC, install rclone: `winget install Rclone.Rclone` (then open a new terminal).
+2. `rclone config` and answer: `n` (new remote) → name `gdrive` → storage `drive` → client_id and
+   client_secret: press Enter (blank) → scope: **`drive.file`** ("Access to files created by rclone only",
+   so rclone can't see anything else in your Drive) → service_account_file: Enter → advanced config: `n`
+   → use web browser: `y` (sign in and allow) → shared drive: `n` → `y` to keep → `q`.
+3. Check it: `rclone mkdir gdrive:myera-backups`, then `rclone lsd gdrive:` should list `myera-backups`.
+4. `rclone config file` shows where the config is (`%APPDATA%\rclone\rclone.conf`). Copy that file to the
+   server as `/mnt/user/appdata/myera/rclone/rclone.conf` (over SMB: `\\<server>\appdata\myera\rclone\`).
+   It holds your Drive access token: don't paste it into chats or commit it.
+5. On the Unraid terminal, give it to the container user and lock it down:
+   `chown -R nobody:users /mnt/user/appdata/myera/rclone && chmod 700 /mnt/user/appdata/myera/rclone && chmod 600 /mnt/user/appdata/myera/rclone/rclone.conf`
+6. Compose Up, then `docker logs myera-offsite` should end with `[offsite] ok: N copies on gdrive:myera-backups`.
+
+rclone refreshes the token inside `rclone.conf` by itself (that's why the folder must be writable). If the
+log ever shows an auth error, run `rclone config reconnect gdrive:` on the PC and repeat steps 4–5.
+
+**Get a dump back from Drive** (e.g. after losing the server) into the backup folder, then follow *Real restore*:
+
+```sh
+docker run --rm --user 99:100 -e RCLONE_CONFIG=/config/rclone.conf \
+  -v /mnt/user/appdata/myera/rclone:/config -v /mnt/user/backups/myera:/backups \
+  rclone/rclone:1 copy gdrive:myera-backups/myera-YYYYMMDDTHHMMSSZ.dump /backups
+```
+
+Or on any PC with the config: `rclone lsf gdrive:myera-backups`, then `rclone copy gdrive:myera-backups/<file> .`
 
 ## Restore
 

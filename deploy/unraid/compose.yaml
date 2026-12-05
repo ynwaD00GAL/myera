@@ -71,3 +71,55 @@ services:
           sleep $$((next - now))
           backup
         done
+
+  # Off-site copy: nightly (after the backup) and on start, copies new dumps to
+  # Google Drive with rclone (remote "gdrive", set up once; see README "Off-site copy").
+  # Never overwrites a Drive copy; deletes Drive copies older than OFFSITE_KEEP_DAYS,
+  # but always keeps the newest 7, so a broken local backup can't empty Drive.
+  offsite:
+    image: rclone/rclone:1
+    pull_policy: always
+    container_name: myera-offsite
+    restart: unless-stopped
+    user: "99:100"
+    environment:
+      OFFSITE_AT: "03:45" # UTC, after BACKUP_AT
+      OFFSITE_REMOTE: "gdrive:myera-backups"
+      OFFSITE_KEEP_DAYS: "60"
+      RCLONE_CONFIG: /config/rclone.conf
+    volumes:
+      - /mnt/user/backups/myera:/backups:ro
+      - /mnt/user/appdata/myera/rclone:/config # rclone.conf; rclone refreshes the token in it
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -u
+        list() { rclone lsf "$$OFFSITE_REMOTE" --include 'myera-*.dump' | sort; }
+        offsite() {
+          if [ ! -s "$$RCLONE_CONFIG" ]; then
+            echo "[offsite] no rclone config at $$RCLONE_CONFIG (see README: Off-site copy); skipping"
+            return
+          fi
+          if ! rclone copy /backups "$$OFFSITE_REMOTE" --include 'myera-*.dump' --immutable; then
+            echo "[offsite] FAILED to copy (see error above)"
+            return
+          fi
+          # Prune by the UTC timestamp in the file name, never touching the newest 7 copies.
+          cutoff=$$(date -u -d "@$$(( $$(date -u +%s) - OFFSITE_KEEP_DAYS * 86400 ))" +myera-%Y%m%dT%H%M%SZ.dump)
+          files=$$(list)
+          count=$$(printf '%s\n' "$$files" | grep -c . || true)
+          printf '%s\n' "$$files" | awk -v n="$$count" -v c="$$cutoff" 'NR <= n - 7 && $$0 != "" && $$0 < c' | while read -r f; do
+            rclone deletefile "$$OFFSITE_REMOTE/$$f" && echo "[offsite] deleted old: $$f"
+          done
+          files=$$(list)
+          echo "[offsite] ok: $$(printf '%s\n' "$$files" | grep -c . || true) copies on $$OFFSITE_REMOTE, newest $$(printf '%s\n' "$$files" | tail -n 1)"
+        }
+        offsite
+        while true; do
+          now=$$(date -u +%s)
+          next=$$(date -u -d "$$(date -u +%Y-%m-%d) $$OFFSITE_AT" +%s)
+          [ "$$next" -le "$$now" ] && next=$$((next + 86400))
+          echo "[offsite] next copy at $$(date -u -d "@$$next" '+%Y-%m-%d %H:%M UTC')"
+          sleep $$((next - now))
+          offsite
+        done

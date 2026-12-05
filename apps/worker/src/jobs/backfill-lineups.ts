@@ -16,6 +16,7 @@ import {
   trimEspnSummary,
   UnknownTeamsError,
   type EspnLineupPlayer,
+  type EspnMatch,
 } from "@myera/sources";
 import { withJobLock, type RunContext } from "../run.ts";
 import { currentSeasonStartYear } from "../seasons.ts";
@@ -260,19 +261,44 @@ async function runLineups(ctx: RunContext, opts: LineupOptions) {
 
       let stored = done.size;
       let skipped = 0;
+      let remapped = 0;
+      const usable = (e: EspnMatch | null, m: (typeof ours)[number]): e is EspnMatch =>
+        e !== null && isCompleteLineup(e) && e.home.score === m.hs && e.away.score === m.as && ourTeam(e.home.team.name) === m.home && ourTeam(e.away.team.name) === m.away;
+      const summaryOf = async (eventId: string) => {
+        const res = await client.get(espnSummaryUrl(eventId), { store: trimEspnSummary });
+        return res.status === 200 ? parseEspnSummary(res.body) : null;
+      };
+      // ESPN sometimes lists a match twice: a junk copy (wrong score, no lineups) and the real one.
+      // When the mapped event's score is wrong, look for another event that day with our teams and score.
+      const scoreboards = new Map<string, ReturnType<typeof parseEspnSchedule>>();
+      const findRealEvent = async (m: (typeof ours)[number]) => {
+        const day = m.date.replaceAll("-", "");
+        if (!scoreboards.has(day)) scoreboards.set(day, parseEspnSchedule((await client.get(`${ESPN_SITE}/scoreboard?dates=${day}`, { store: trimEspnSchedule })).body));
+        return scoreboards
+          .get(day)!
+          .events.find((x) => x.id !== eventOf.get(m.id) && x.home.score === m.hs && x.away.score === m.as && ourTeam(x.home.name) === m.home && ourTeam(x.away.name) === m.away)?.id;
+      };
       for (const m of ours) {
         if (done.has(m.id) || !eventOf.has(m.id)) continue;
         if (outOfBudget()) break;
-        const res = await client.get(espnSummaryUrl(eventOf.get(m.id)!), { store: trimEspnSummary });
-        const e = res.status === 200 ? parseEspnSummary(res.body) : null;
-        const ok =
-          e !== null &&
-          isCompleteLineup(e) &&
-          e.home.score === m.hs &&
-          e.away.score === m.as &&
-          ourTeam(e.home.team.name) === m.home &&
-          ourTeam(e.away.team.name) === m.away;
-        if (!ok) {
+        let e = await summaryOf(eventOf.get(m.id)!);
+        if (e && (e.home.score !== m.hs || e.away.score !== m.as) && !outOfBudget()) {
+          const real = await findRealEvent(m);
+          if (real) {
+            e = await summaryOf(real);
+            if (usable(e, m)) {
+              eventOf.set(m.id, real);
+              remapped++;
+              if (!opts.dryRun) {
+                await db.transaction(async (tx) => {
+                  await tx.delete(matchSourceIds).where(and(eq(matchSourceIds.source, "espn"), eq(matchSourceIds.matchId, m.id)));
+                  await tx.insert(matchSourceIds).values({ source: "espn", externalId: real, matchId: m.id }).onConflictDoNothing();
+                });
+              }
+            }
+          }
+        }
+        if (!usable(e, m)) {
           skipped++;
           continue;
         }
@@ -311,8 +337,8 @@ async function runLineups(ctx: RunContext, opts: LineupOptions) {
         await db.insert(seasonCoverage).values({ seasonId: season.id, lineups: level }).onConflictDoUpdate({ target: seasonCoverage.seasonId, set: { lineups: level } });
         await rebuildLineupStats(db, season.id);
       }
-      summary.push({ season: season.label, matches: ours.length, mapped: eventOf.size, lineups: stored, skipped });
-      ctx.log(`${season.label}: ${stored}/${ours.length} lineups (${eventOf.size} mapped, ${skipped} skipped)${outOfBudget() ? "; request budget used, continuing next run" : ""}`);
+      summary.push({ season: season.label, matches: ours.length, mapped: eventOf.size, lineups: stored, skipped, remapped });
+      ctx.log(`${season.label}: ${stored}/${ours.length} lineups (${eventOf.size} mapped, ${skipped} skipped${remapped ? `, ${remapped} moved to ESPN's correct duplicate` : ""})${outOfBudget() ? "; request budget used, continuing next run" : ""}`);
       ctx.count({ rowsWritten: stored - done.size });
     }
   } finally {

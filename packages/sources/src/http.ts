@@ -24,6 +24,11 @@ export interface GetOptions {
   headers?: Record<string, string>;
   /** Validate a 200 body before caching it; rejected bodies are retried, then the call fails. */
   accept?: (body: string) => boolean;
+  /**
+   * Shrink a 200 body before it is cached (e.g. keep only the fields a job reads);
+   * the stored, returned body is the shrunk one. Disables ETag revalidation.
+   */
+  store?: (body: string) => string;
 }
 
 export interface SourceClientOptions {
@@ -84,7 +89,7 @@ export class SourceClient {
     }
 
     const headers: Record<string, string> = { "user-agent": USER_AGENT, ...options.headers };
-    if (cached?.etag) headers["if-none-match"] = cached.etag;
+    if (cached?.etag && !options.store) headers["if-none-match"] = cached.etag;
 
     let res = await this.#fetchPolitely(url, headers);
     let body: string | undefined;
@@ -112,6 +117,7 @@ export class SourceClient {
     if (!CACHEABLE.has(res.status)) {
       throw new Error(`${this.#source}: HTTP ${res.status} for ${url}`);
     }
+    if (options.store && res.status === 200) body = options.store(body);
 
     const contentHash = createHash("sha256").update(body).digest("hex");
     const values = {

@@ -4,6 +4,7 @@ import { interpretApps, parseSquadStats, SourceClient, WIKI_MIN_INTERVAL_MS, typ
 import type { RunContext } from "../run.ts";
 import { currentSeasonStartYear, FIRST_PL_SEASON } from "../seasons.ts";
 import { fetchSeasonArticles, resolvePlayers } from "./backfill-scorers.ts";
+import { rebuildLineupStats } from "./backfill-lineups.ts";
 
 export interface AppearanceOptions {
   from?: number;
@@ -114,18 +115,21 @@ export async function backfillAppearances(ctx: RunContext, opts: AppearanceOptio
                 appearances: sql`excluded.appearances`,
                 starts: sql`excluded.starts`,
                 subAppearances: sql`excluded.sub_appearances`,
+                source: "wikipedia",
                 computedAt: new Date(),
               },
             });
           written += values.length;
         }
-        await tx.execute(sql`delete from player_team_season_stats where season_id = ${season.id} and goals is null and appearances is null`);
+        await tx.execute(sql`delete from player_team_season_stats where season_id = ${season.id} and goals is null and appearances is null and minutes_played is null`);
         const level = accepted.length === 0 ? "none" : accepted.length === clubs.length ? "full" : "partial";
         await tx
           .insert(seasonCoverage)
           .values({ seasonId: season.id, playerStats: level })
           .onConflictDoUpdate({ target: seasonCoverage.seasonId, set: { playerStats: level } });
       });
+      // ESPN lineups fill the clubs Wikipedia didn't cover (and add minutes).
+      await rebuildLineupStats(db, season.id);
       ctx.count({ rowsWritten: written });
     }
   } finally {

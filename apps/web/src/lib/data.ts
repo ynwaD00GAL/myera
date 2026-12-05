@@ -60,6 +60,7 @@ export interface SquadRow {
   appearances: number | null;
   starts: number | null;
   subAppearances: number | null;
+  minutes: number | null;
   goals: number | null;
   penaltyGoals: number | null;
 }
@@ -222,8 +223,8 @@ export async function getClubSeason(season: SeasonInfo, clubSlug: string): Promi
     where t.slug = ${clubSlug} and x.season_id = ${season.id}`);
   const t = club.rows[0];
   if (!t) return null;
-  const squad = await db().execute<{ slug: string; name: string; appearances: number | null; starts: number | null; sub_appearances: number | null; goals: number | null; penalty_goals: number | null }>(sql`
-    select p.slug, p.name, x.appearances, x.starts, x.sub_appearances, x.goals, x.penalty_goals
+  const squad = await db().execute<{ slug: string; name: string; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null }>(sql`
+    select p.slug, p.name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.goals, x.penalty_goals
     from player_team_season_stats x join players p on p.id = x.player_id
     where x.season_id = ${season.id} and x.team_id = ${t.id}
     order by x.appearances desc nulls last, x.goals desc nulls last, p.name`);
@@ -236,6 +237,7 @@ export async function getClubSeason(season: SeasonInfo, clubSlug: string): Promi
       appearances: x.appearances,
       starts: x.starts,
       subAppearances: x.sub_appearances,
+      minutes: x.minutes_played,
       goals: x.goals,
       penaltyGoals: x.penalty_goals,
     })),
@@ -433,6 +435,7 @@ export interface PlayerSeason {
   appearances: number | null;
   starts: number | null;
   subAppearances: number | null;
+  minutes: number | null;
   goals: number | null;
   penaltyGoals: number | null;
   scorersComplete: boolean;
@@ -463,8 +466,8 @@ export async function getPlayer(slug: string): Promise<Player | null> {
   cacheLife("hours");
   const p = (await db().execute<{ id: number; slug: string; name: string }>(sql`select id, slug, name from players where slug = ${slug}`)).rows[0];
   if (!p) return null;
-  const seasons = await db().execute<{ label: string; slug: string; name: string; short_name: string | null; appearances: number | null; starts: number | null; sub_appearances: number | null; goals: number | null; penalty_goals: number | null; scorers: string | null }>(sql`
-    select s.label, t.slug, t.name, t.short_name, x.appearances, x.starts, x.sub_appearances, x.goals, x.penalty_goals, c.scorers
+  const seasons = await db().execute<{ label: string; slug: string; name: string; short_name: string | null; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null; scorers: string | null }>(sql`
+    select s.label, t.slug, t.name, t.short_name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.goals, x.penalty_goals, c.scorers
     from player_team_season_stats x join seasons s on s.id = x.season_id join teams t on t.id = x.team_id
     left join season_coverage c on c.season_id = s.id
     where x.player_id = ${p.id}
@@ -493,6 +496,7 @@ export async function getPlayer(slug: string): Promise<Player | null> {
       appearances: x.appearances,
       starts: x.starts,
       subAppearances: x.sub_appearances,
+      minutes: x.minutes_played,
       goals: x.goals,
       penaltyGoals: x.penalty_goals,
       scorersComplete: x.scorers === "full",

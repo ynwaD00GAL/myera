@@ -65,7 +65,7 @@ export async function rebuildPlayerSeasonGoals(db: Db, seasonIds: readonly numbe
         group by m.season_id, e.team_id, e.player_id
         on conflict (season_id, team_id, player_id) do update
           set goals = excluded.goals, penalty_goals = excluded.penalty_goals, computed_at = now()`);
-      await tx.execute(sql`delete from player_team_season_stats where season_id = ${seasonId} and goals is null and appearances is null`);
+      await tx.execute(sql`delete from player_team_season_stats where season_id = ${seasonId} and goals is null and appearances is null and minutes_played is null`);
       written += res.rowCount ?? 0;
     });
   }

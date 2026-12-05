@@ -93,6 +93,7 @@ async function ClubContent({ label, clubSlug }: { label: string; clubSlug: strin
 
 function SquadTable({ squad, goalsKnown }: { squad: SquadRow[]; goalsKnown: boolean }) {
   const dash = <span className="text-foreground/30">–</span>;
+  const hasMinutes = squad.some((p) => p.minutes !== null);
   return (
     <table className="w-full text-sm tabular-nums">
       <thead className="text-xs uppercase text-foreground/50">
@@ -101,6 +102,7 @@ function SquadTable({ squad, goalsKnown }: { squad: SquadRow[]; goalsKnown: bool
           <th className="py-2 px-1 text-right font-medium" title="Appearances">Apps</th>
           <th className="hidden py-2 px-1 text-right font-medium sm:table-cell" title="Starts">Starts</th>
           <th className="hidden py-2 px-1 text-right font-medium sm:table-cell" title="Substitute appearances">Sub</th>
+          {hasMinutes && <th className="hidden py-2 px-1 text-right font-medium md:table-cell" title="Minutes played">Mins</th>}
           <th className="py-2 pl-2 text-right font-medium" title="Goals">Goals</th>
         </tr>
       </thead>
@@ -117,6 +119,7 @@ function SquadTable({ squad, goalsKnown }: { squad: SquadRow[]; goalsKnown: bool
               <td className="py-1.5 px-1 text-right">{p.appearances ?? dash}</td>
               <td className="hidden py-1.5 px-1 text-right sm:table-cell">{p.starts ?? dash}</td>
               <td className="hidden py-1.5 px-1 text-right sm:table-cell">{p.subAppearances ?? dash}</td>
+              {hasMinutes && <td className="hidden py-1.5 px-1 text-right text-foreground/60 md:table-cell">{p.minutes?.toLocaleString("en-GB") ?? dash}</td>}
               <td className="py-1.5 pl-2 text-right font-semibold">
                 {goals ?? dash}
                 {p.penaltyGoals ? <span className="ml-1 text-xs font-normal text-foreground/50">({p.penaltyGoals}p)</span> : null}

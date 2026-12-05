@@ -42,6 +42,7 @@ async function PlayerContent({ slug }: { slug: string }) {
   const apps = sumKnown(p.seasons, (s) => s.appearances);
   const appsMissing = p.seasons.some((s) => s.appearances === null);
   const goalsMayBeLow = p.seasons.some((s) => !s.scorersComplete);
+  const minutes = sumKnown(p.seasons, (s) => s.minutes);
   const hatTricks = p.bigGames.filter((g) => g.goals >= 3).length;
   const clubs = clubSummary(p);
   const span = p.seasons.length ? `${p.seasons[0]!.label} – ${p.seasons.at(-1)!.label}` : "";
@@ -50,9 +51,10 @@ async function PlayerContent({ slug }: { slug: string }) {
     <>
       <PageTitle sub={`Premier League · ${span} · ${clubs.map((c) => c.club.name).join(", ")}`}>{p.name}</PageTitle>
 
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Stat label="Goals" value={goals} sub={pens ? `${pens} penalties` : undefined} />
         <Stat label="Appearances" value={apps || "–"} sub={appsMissing ? "Some seasons missing" : undefined} />
+        <Stat label="Minutes" value={minutes ? minutes.toLocaleString("en-GB") : "–"} sub={minutes && apps ? `${Math.round(minutes / apps)} per appearance` : undefined} />
         <Stat label="Seasons" value={new Set(p.seasons.map((s) => s.label)).size} />
         <Stat label="Hat-tricks" value={hatTricks} />
       </div>
@@ -66,6 +68,7 @@ async function PlayerContent({ slug }: { slug: string }) {
                 <th className="py-2 text-left font-medium">Club</th>
                 <th className="py-2 px-1 text-right font-medium" title="Appearances">Apps</th>
                 <th className="hidden py-2 px-1 text-right font-medium sm:table-cell" title="Starts (+ substitute appearances)">Starts</th>
+                <th className="hidden py-2 px-1 text-right font-medium md:table-cell" title="Minutes played">Mins</th>
                 <th className="py-2 pl-2 text-right font-medium">Goals</th>
               </tr>
             </thead>
@@ -88,6 +91,7 @@ async function PlayerContent({ slug }: { slug: string }) {
                     <td className="hidden py-1.5 px-1 text-right text-foreground/60 sm:table-cell">
                       {s.starts !== null ? `${s.starts}${s.subAppearances ? ` (+${s.subAppearances})` : ""}` : ""}
                     </td>
+                    <td className="hidden py-1.5 px-1 text-right text-foreground/60 md:table-cell">{s.minutes?.toLocaleString("en-GB") ?? ""}</td>
                     <td className="py-1.5 pl-2 text-right font-semibold">
                       {g ?? <span className="font-normal text-foreground/30">–</span>}
                       {!s.scorersComplete && s.goals !== null && <span className="font-normal text-foreground/50">*</span>}
@@ -98,7 +102,7 @@ async function PlayerContent({ slug }: { slug: string }) {
             </tbody>
           </table>
           <Note>
-            League only. Starts (+ substitute appearances) where known.
+            League only. Starts (+ substitute appearances) and minutes where known (minutes from 2001-02).
             {goalsMayBeLow && " * Goal scorers are incomplete for that season, so the count may be low."}
             {appsMissing && " – means no data for that club-season."}
           </Note>

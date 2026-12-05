@@ -3,6 +3,7 @@ import { runMigrations } from "@myera/db/migrations";
 import { backfillResults } from "./jobs/backfill-results.ts";
 import { backfillScorers } from "./jobs/backfill-scorers.ts";
 import { backfillAppearances } from "./jobs/backfill-appearances.ts";
+import { backfillLineups } from "./jobs/backfill-lineups.ts";
 import { seed } from "./jobs/seed.ts";
 import { nextPoll, syncCurrentSeason } from "./jobs/sync-current.ts";
 import { withIngestRun } from "./run.ts";
@@ -13,8 +14,8 @@ import { nextDailyRun } from "./schedule.ts";
  * once. Then repeat them every day at WORKER_DAILY_AT (UTC, default 04:00).
  *
  * Daily jobs today: `seed` (moves the season on in July), `backfill-results` and
- * `backfill-scorers`, `backfill-appearances`, which only fetch seasons not yet loaded, so normally it makes no
- * requests at all. A failed job is logged in ingest_runs and retried next day.
+ * `backfill-scorers`, `backfill-appearances` and `backfill-lineups` (ESPN, at most 1,200 requests a
+ * day), which only fetch seasons not yet loaded, so normally they make no requests at all. A failed job is logged in ingest_runs and retried next day.
  *
  * In between, the current season is synced from football-data.org (if FOOTBALL_DATA_TOKEN
  * is set): every 2 minutes while matches are on, before each kick-off, and a full sync
@@ -41,6 +42,8 @@ export async function serve(db: Db, dailyAt = process.env.WORKER_DAILY_AT ?? "04
       await withIngestRun(db, "backfill-results", (ctx) => backfillResults(ctx));
       await withIngestRun(db, "backfill-scorers", (ctx) => backfillScorers(ctx));
       await withIngestRun(db, "backfill-appearances", (ctx) => backfillAppearances(ctx));
+      // At most ~1 hour of ESPN requests a day; a long backfill continues the next day.
+      await withIngestRun(db, "backfill-lineups", (ctx) => backfillLineups(ctx, { maxRequests: 1200 }));
     } catch (e) {
       console.error("[serve] daily jobs failed:", e instanceof Error ? e.message : e);
     }

@@ -6,6 +6,7 @@
 //   backfill-scorers  finished seasons' goal scorers from Wikipedia
 //   backfill-appearances  league appearances per player from the same articles
 //   backfill-lineups [--max-requests N]  lineups and minutes from ESPN (2001-02 on; slow: 1 request / 3 s)
+//   backfill-match-details  assists and bookings from cached ESPN summaries (no requests)
 //   sync-current [--live]  current season from football-data.org (needs FOOTBALL_DATA_TOKEN)
 //   sync-current-scorers [--force]  current-season goal scorers from Wikipedia (articles refetched at most every 3 h)
 //   rebuild-stats     recompute every season's table from stored matches
@@ -20,6 +21,7 @@ import { backfillAppearances } from "./jobs/backfill-appearances.ts";
 import { syncCurrentSeason } from "./jobs/sync-current.ts";
 import { syncCurrentScorers } from "./jobs/sync-current-scorers.ts";
 import { backfillLineups } from "./jobs/backfill-lineups.ts";
+import { backfillMatchDetails } from "./jobs/match-details.ts";
 import { allSeasonIds, rebuildTeamSeasonStats } from "./jobs/rebuild-stats.ts";
 import { seed } from "./jobs/seed.ts";
 import { withIngestRun } from "./run.ts";
@@ -40,7 +42,7 @@ const command = positionals[0];
 const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
 const backfillOpts = { from: num(values.from), to: num(values.to), force: values.force, dryRun: values["dry-run"] };
 
-const COMMANDS = ["migrate", "seed", "backfill-results", "backfill-scorers", "backfill-appearances", "backfill-lineups", "sync-current", "sync-current-scorers", "rebuild-stats", "setup", "serve"];
+const COMMANDS = ["migrate", "seed", "backfill-results", "backfill-scorers", "backfill-appearances", "backfill-lineups", "backfill-match-details", "sync-current", "sync-current-scorers", "rebuild-stats", "setup", "serve"];
 if (!command || !COMMANDS.includes(command)) {
   console.error(`unknown command: ${command ?? "(none)"}
 commands: ${COMMANDS.join(" | ")}`);
@@ -68,6 +70,9 @@ try {
       break;
     case "backfill-lineups":
       await withIngestRun(db, "backfill-lineups", (ctx) => backfillLineups(ctx, { ...backfillOpts, maxRequests: num(values["max-requests"]) }));
+      break;
+    case "backfill-match-details":
+      await withIngestRun(db, "backfill-match-details", (ctx) => backfillMatchDetails(ctx, { from: num(values.from), to: num(values.to) }));
       break;
     case "sync-current":
       await withIngestRun(db, "sync-current", (ctx) => syncCurrentSeason(ctx, { mode: values.live ? "live" : "full" }));

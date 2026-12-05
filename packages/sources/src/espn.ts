@@ -121,6 +121,30 @@ export function parseClockMinute(display: string | undefined): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** "90'+3'" → { minute: 90, addedTime: 3 }. */
+export function parseClock(display: string | undefined): { minute: number | null; addedTime: number | null } {
+  const m = display?.match(/^(\d+)'?(?:\s*\+\s*(\d+))?/);
+  return m ? { minute: Number(m[1]), addedTime: m[2] ? Number(m[2]) : null } : { minute: null, addedTime: null };
+}
+
+export type EspnCardType = "yellow_card" | "second_yellow" | "red_card";
+
+export interface EspnCard {
+  type: EspnCardType;
+  minute: number | null;
+  addedTime: number | null;
+}
+
+export interface EspnGoal {
+  /** ESPN id of the team the scorer plays for (for an own goal, the conceding team). */
+  teamEspnId: string;
+  type: "goal" | "penalty_goal" | "own_goal";
+  scorer: { espnId: string; name: string };
+  assist: { espnId: string; name: string } | null;
+  minute: number | null;
+  addedTime: number | null;
+}
+
 export interface EspnLineupPlayer {
   espnId: string;
   name: string;
@@ -131,8 +155,11 @@ export interface EspnLineupPlayer {
   subOffMinute: number | null;
   minutesPlayed: number;
   goals: number;
+  assists: number;
   yellowCards: number;
   redCards: number;
+  /** Bookings: a yellow followed by a red is a second yellow. */
+  cards: EspnCard[];
 }
 
 export interface EspnSide {
@@ -147,6 +174,19 @@ export interface EspnMatch {
   completed: boolean;
   home: EspnSide;
   away: EspnSide;
+  goals: EspnGoal[];
+}
+
+/** Cards from a player's plays, in order: a red after a yellow (or a second yellow) is a second yellow. */
+export function cardsFromPlays(plays: { clock?: { displayValue?: string }; yellowCard?: boolean; redCard?: boolean }[]): EspnCard[] {
+  const cards: EspnCard[] = [];
+  for (const x of plays) {
+    if (!x.yellowCard && !x.redCard) continue;
+    const booked = cards.some((c) => c.type === "yellow_card");
+    const type: EspnCardType = x.redCard ? (booked ? "second_yellow" : "red_card") : booked ? "second_yellow" : "yellow_card";
+    cards.push({ type, ...parseClock(x.clock?.displayValue) });
+  }
+  return cards;
 }
 
 const MATCH_MINUTES = 90;
@@ -185,8 +225,10 @@ export function parseEspnSummary(body: string): EspnMatch | null {
         subOffMinute: subOff,
         minutesPlayed: Math.max(p.starter ? 0 : 1, off - on),
         goals: stat("totalGoals"),
+        assists: stat("goalAssists"),
         yellowCards: stat("yellowCards"),
         redCards: stat("redCards"),
+        cards: cardsFromPlays(p.plays ?? []),
       });
     }
     return { team: { id: String(r.team.id), name: String(r.team.displayName) }, score: scoreOf(c), players };
@@ -194,7 +236,22 @@ export function parseEspnSummary(body: string): EspnMatch | null {
   const home = sideOf("home");
   const away = sideOf("away");
   if (!home || !away) return null;
-  return { date: comp?.date ?? null, completed: !!comp?.status?.type?.completed, home, away };
+  const goals: EspnGoal[] = [];
+  for (const k of s.keyEvents ?? []) {
+    if (!k.scoringPlay) continue;
+    const [scorer, assist] = k.participants ?? [];
+    if (!scorer?.athlete?.id || !k.team?.id) continue;
+    const text = String(k.type?.text ?? "");
+    const type = /own goal/i.test(text) ? "own_goal" : /penalty/i.test(text) ? "penalty_goal" : "goal";
+    goals.push({
+      teamEspnId: String(k.team.id),
+      type,
+      scorer: { espnId: String(scorer.athlete.id), name: String(scorer.athlete.displayName ?? "") },
+      assist: type !== "own_goal" && assist?.athlete?.id ? { espnId: String(assist.athlete.id), name: String(assist.athlete.displayName ?? "") } : null,
+      ...parseClock(k.clock?.displayValue),
+    });
+  }
+  return { date: comp?.date ?? null, completed: !!comp?.status?.type?.completed, home, away, goals };
 }
 
 /** A usable lineup: exactly 11 starters on each side. */

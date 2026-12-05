@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trimEspnSchedule, isCompleteLineup, nameKey, parseClockMinute, parseEspnSchedule, parseEspnSummary, trimEspnSummary } from "./espn.ts";
+import { cardsFromPlays, parseClock, trimEspnSchedule, isCompleteLineup, nameKey, parseClockMinute, parseEspnSchedule, parseEspnSummary, trimEspnSummary } from "./espn.ts";
 
 const player = (id: number, over: Record<string, unknown> = {}) => ({
   starter: true,
@@ -99,5 +99,33 @@ describe("helpers", () => {
         { id: "199462", date: "2007-05-13T14:00Z", completed: true, home: { id: "364", name: "Liverpool", score: 2 }, away: { id: "372", name: "Charlton Athletic", score: 2 } },
       ],
     });
+  });
+});
+
+describe("goals, assists and cards", () => {
+  it("parses clocks with added time", () => {
+    expect(parseClock("90'+3'")).toEqual({ minute: 90, addedTime: 3 });
+    expect(parseClock("34'")).toEqual({ minute: 34, addedTime: null });
+    expect(parseClock(undefined)).toEqual({ minute: null, addedTime: null });
+  });
+  it("turns plays into cards", () => {
+    expect(cardsFromPlays([{ clock: { displayValue: "59'" }, yellowCard: true }, { clock: { displayValue: "80'" }, redCard: true }]).map((c) => c.type)).toEqual(["yellow_card", "second_yellow"]);
+    expect(cardsFromPlays([{ clock: { displayValue: "12'" }, redCard: true }]).map((c) => c.type)).toEqual(["red_card"]);
+    expect(cardsFromPlays([{ yellowCard: true }, { yellowCard: true }]).map((c) => c.type)).toEqual(["yellow_card", "second_yellow"]);
+    expect(cardsFromPlays([{ substitution: true } as never])).toEqual([]);
+  });
+  it("reads scorers and assisters from key events", () => {
+    const body = JSON.parse(summary(xi(100), xi(300)));
+    body.keyEvents = [
+      { type: { text: "Goal" }, scoringPlay: true, clock: { displayValue: "83'" }, team: { id: "1" }, participants: [{ athlete: { id: "100", displayName: "Scorer" } }, { athlete: { id: "101", displayName: "Maker" } }] },
+      { type: { text: "Penalty - Scored" }, scoringPlay: true, clock: { displayValue: "90'+2'" }, team: { id: "1" }, participants: [{ athlete: { id: "102", displayName: "Taker" } }] },
+      { type: { text: "Own Goal" }, scoringPlay: true, clock: { displayValue: "10'" }, team: { id: "2" }, participants: [{ athlete: { id: "300", displayName: "Unlucky" } }, { athlete: { id: "301", displayName: "Ignored" } }] },
+    ];
+    const m = parseEspnSummary(trimEspnSummary(JSON.stringify(body)))!;
+    expect(m.goals).toEqual([
+      { teamEspnId: "1", type: "goal", scorer: { espnId: "100", name: "Scorer" }, assist: { espnId: "101", name: "Maker" }, minute: 83, addedTime: null },
+      { teamEspnId: "1", type: "penalty_goal", scorer: { espnId: "102", name: "Taker" }, assist: null, minute: 90, addedTime: 2 },
+      { teamEspnId: "2", type: "own_goal", scorer: { espnId: "300", name: "Unlucky" }, assist: null, minute: 10, addedTime: null },
+    ]);
   });
 });

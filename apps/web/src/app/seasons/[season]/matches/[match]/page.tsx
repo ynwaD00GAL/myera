@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { Card, Note, Skeleton } from "@/components/ui";
+import { Card as Panel, Note, Skeleton } from "@/components/ui";
 import { getMatch, type LineupPlayer, type MatchDetail, type MatchGoal } from "@/lib/data";
 import { formatDate, formatKickoff, formatMinute, matchHref, parseMatchSlug } from "@/lib/format";
 
@@ -82,18 +82,18 @@ function MatchContent({ m }: { m: MatchDetail }) {
 
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
         {m.lineups ? (
-          <Card title="Lineups">
+          <Panel title="Lineups">
             <div className="grid gap-6 sm:grid-cols-2">
               <Lineup title={m.home.shortName} players={m.lineups.home} goals={m.goals} side="home" />
               <Lineup title={m.away.shortName} players={m.lineups.away} goals={m.goals} side="away" />
             </div>
             <Note>Minutes count stoppage time as the 90th minute. Lineups from ESPN (2001-02 on).</Note>
-          </Card>
+          </Panel>
         ) : (
           played && (
-            <Card title="Lineups">
+            <Panel title="Lineups">
               <p className="text-sm text-foreground/60">{m.season.startYear < 2001 ? "No lineups before 2001-02." : "No lineup for this match yet."}</p>
-            </Card>
+            </Panel>
           )
         )}
         <Meetings m={m} />
@@ -102,22 +102,32 @@ function MatchContent({ m }: { m: MatchDetail }) {
   );
 }
 
+/** "Kevin De Bruyne" → "De Bruyne"; single names stay whole. */
+function lastName(name: string) {
+  const parts = name.split(" ");
+  if (parts.length < 2) return name;
+  const particles = new Set(["de", "da", "van", "von", "der", "di", "le", "la", "dos", "del"]);
+  let i = parts.length - 1;
+  while (i > 1 && particles.has(parts[i - 1]!.toLowerCase())) i--;
+  return parts.slice(i).join(" ");
+}
+
 function goalLabel(g: MatchGoal) {
   return `${formatMinute(g.minute, g.addedTime)}${g.type === "penalty_goal" ? " pen" : g.type === "own_goal" ? " og" : ""}`.trim();
 }
 
 function GoalList({ goals, unknown, align }: { goals: MatchGoal[]; unknown: number; align: "left" | "right" }) {
-  // One line per scorer: "Gerrard 23', 67' pen".
-  const byScorer = new Map<string, { g: MatchGoal; labels: string[] }>();
+  // One line per scorer: "Gerrard 23' (Alonso), 67' pen".
+  const byScorer = new Map<string, { g: MatchGoal; goals: MatchGoal[] }>();
   for (const g of goals) {
     const key = `${g.player.slug ?? g.player.name}-${g.type === "own_goal"}`;
-    const e = byScorer.get(key) ?? { g, labels: [] };
-    e.labels.push(goalLabel(g));
+    const e = byScorer.get(key) ?? { g, goals: [] };
+    e.goals.push(g);
     byScorer.set(key, e);
   }
   return (
     <ul className={`space-y-0.5 ${align === "right" ? "text-right" : ""}`}>
-      {[...byScorer.entries()].map(([key, { g, labels }]) => (
+      {[...byScorer.entries()].map(([key, { g, goals: mine }]) => (
         <li key={key}>
           {g.player.slug ? (
             <Link href={`/players/${g.player.slug}`} className="hover:underline">
@@ -126,7 +136,24 @@ function GoalList({ goals, unknown, align }: { goals: MatchGoal[]; unknown: numb
           ) : (
             g.player.name
           )}{" "}
-          <span className="text-foreground/60 tabular-nums">{labels.filter(Boolean).join(", ")}</span>
+          <span className="text-foreground/60 tabular-nums">
+            {mine.map((x, i) => (
+              <span key={i}>
+                {i > 0 && ", "}
+                {goalLabel(x)}
+                {x.assist && (
+                  <span className="text-xs">
+                    {" "}
+                    (
+                    <Link href={`/players/${x.assist.slug}`} className="hover:underline" title={`Assist: ${x.assist.name}`}>
+                      {lastName(x.assist.name)}
+                    </Link>
+                    )
+                  </span>
+                )}
+              </span>
+            ))}
+          </span>
         </li>
       ))}
       {unknown > 0 && <li className="text-foreground/50">{unknown === 1 ? "1 goal, scorer unknown" : `${unknown} goals, scorers unknown`}</li>}
@@ -170,6 +197,14 @@ function PlayerRows({ players, scored }: { players: LineupPlayer[]; scored: Map<
                   {goals === 1 ? "⚽" : `⚽×${goals}`}
                 </span>
               )}
+              {(p.assists ?? 0) > 0 && (
+                <span className="ml-1.5 rounded bg-foreground/10 px-1 text-[10px] font-semibold" title={p.assists === 1 ? "1 assist" : `${p.assists} assists`}>
+                  A{p.assists! > 1 ? `×${p.assists}` : ""}
+                </span>
+              )}
+              {p.cards.map((c, i) => (
+                <Card key={i} type={c.type} minute={formatMinute(c.minute, c.addedTime)} />
+              ))}
             </span>
             {p.subOn !== null && (
               <span className="text-xs text-green-700 dark:text-green-400" title={`Came on ${formatMinute(p.subOn)}`}>
@@ -194,9 +229,9 @@ function PlayerRows({ players, scored }: { players: LineupPlayer[]; scored: Map<
 function Meetings({ m }: { m: MatchDetail }) {
   if (!m.meetings.length) {
     return (
-      <Card title="Other Premier League meetings">
+      <Panel title="Other Premier League meetings">
         <p className="text-sm text-foreground/60">This is the only Premier League meeting.</p>
-      </Card>
+      </Panel>
     );
   }
   // Record from the home side's point of view, over all other meetings.
@@ -210,7 +245,7 @@ function Meetings({ m }: { m: MatchDetail }) {
     else d++;
   }
   return (
-    <Card title="Other Premier League meetings">
+    <Panel title="Other Premier League meetings">
       <p className="mb-3 text-sm tabular-nums">
         <span className="font-semibold">{m.home.shortName}</span> {w} won · {d} drawn · {l} lost
       </p>
@@ -229,6 +264,21 @@ function Meetings({ m }: { m: MatchDetail }) {
         ))}
       </ul>
       {m.meetings.length > 12 && <Note>And {m.meetings.length - 12} earlier meetings.</Note>}
-    </Card>
+    </Panel>
+  );
+}
+
+const CARD_LABEL = { yellow_card: "Booked", second_yellow: "Sent off (second yellow)", red_card: "Sent off" } as const;
+
+/** A booking: yellow block, red block, or yellow+red for a second yellow. */
+function Card({ type, minute }: { type: keyof typeof CARD_LABEL; minute: string }) {
+  const label = `${CARD_LABEL[type]}${minute ? ` ${minute}` : ""}`;
+  return (
+    <span className="ml-1.5 inline-flex items-center gap-0.5 align-baseline text-[10px] text-foreground/60" title={label}>
+      {type !== "red_card" && <span aria-hidden className="inline-block h-3 w-2 rounded-[2px] bg-yellow-400" />}
+      {type !== "yellow_card" && <span aria-hidden className="inline-block h-3 w-2 rounded-[2px] bg-red-600" />}
+      <span className="sr-only">{label}</span>
+      <span aria-hidden>{minute}</span>
+    </span>
   );
 }

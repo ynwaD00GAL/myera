@@ -128,6 +128,8 @@ export const appearances = pgTable(
     minutesPlayed: smallint(),
     subOnMinute: smallint(),
     subOffMinute: smallint(),
+    /** Assists in this match (ESPN player stats, 2002-03 on). */
+    assists: smallint(),
     source: dataSource().notNull(),
   },
   (t) => [

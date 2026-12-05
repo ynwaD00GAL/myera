@@ -43,6 +43,8 @@ async function PlayerContent({ slug }: { slug: string }) {
   const appsMissing = p.seasons.some((s) => s.appearances === null);
   const goalsMayBeLow = p.seasons.some((s) => !s.scorersComplete);
   const minutes = sumKnown(p.seasons, (s) => s.minutes);
+  const assists = sumKnown(p.seasons, (s) => s.assists);
+  const assistsKnown = p.seasons.some((s) => s.assists !== null);
   const hatTricks = p.bigGames.filter((g) => g.goals >= 3).length;
   const clubs = clubSummary(p);
   const span = p.seasons.length ? `${p.seasons[0]!.label} – ${p.seasons.at(-1)!.label}` : "";
@@ -51,10 +53,11 @@ async function PlayerContent({ slug }: { slug: string }) {
     <>
       <PageTitle sub={`Premier League · ${span} · ${clubs.map((c) => c.club.name).join(", ")}`}>{p.name}</PageTitle>
 
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Goals" value={goals} sub={pens ? `${pens} penalties` : undefined} />
         <Stat label="Appearances" value={apps || "–"} sub={appsMissing ? "Some seasons missing" : undefined} />
         <Stat label="Minutes" value={minutes ? minutes.toLocaleString("en-GB") : "–"} sub={minutes && apps ? `${Math.round(minutes / apps)} per appearance` : undefined} />
+        {assistsKnown && <Stat label="Assists" value={assists} sub={p.seasons.some((s) => s.assists === null) ? "Some seasons missing" : undefined} />}
         <Stat label="Seasons" value={new Set(p.seasons.map((s) => s.label)).size} />
         <Stat label="Hat-tricks" value={hatTricks} />
       </div>
@@ -70,6 +73,7 @@ async function PlayerContent({ slug }: { slug: string }) {
                 <th className="hidden py-2 px-1 text-right font-medium sm:table-cell" title="Starts (+ substitute appearances)">Starts</th>
                 <th className="hidden py-2 px-1 text-right font-medium md:table-cell" title="Minutes played">Mins</th>
                 <th className="py-2 pl-2 text-right font-medium">Goals</th>
+                {assistsKnown && <th className="py-2 pl-2 text-right font-medium" title="Assists">Ast</th>}
               </tr>
             </thead>
             <tbody>
@@ -96,13 +100,14 @@ async function PlayerContent({ slug }: { slug: string }) {
                       {g ?? <span className="font-normal text-foreground/30">–</span>}
                       {!s.scorersComplete && s.goals !== null && <span className="font-normal text-foreground/50">*</span>}
                     </td>
+                    {assistsKnown && <td className="py-1.5 pl-2 text-right">{s.assists ?? <span className="text-foreground/30">–</span>}</td>}
                   </tr>
                 );
               })}
             </tbody>
           </table>
           <Note>
-            League only. Starts (+ substitute appearances) and minutes where known (minutes from 2001-02).
+            League only. Starts (+ substitute appearances), minutes and assists where known (minutes from 2001-02, assists from 2002-03).
             {goalsMayBeLow && " * Goal scorers are incomplete for that season, so the count may be low."}
             {appsMissing && " – means no data for that club-season."}
           </Note>

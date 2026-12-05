@@ -20,6 +20,7 @@ import {
 } from "@myera/sources";
 import { withJobLock, type RunContext } from "../run.ts";
 import { currentSeasonStartYear } from "../seasons.ts";
+import { applyMatchDetails, rebuildDetailStats } from "./match-details.ts";
 
 export interface LineupOptions {
   from?: number;
@@ -319,6 +320,7 @@ async function runLineups(ctx: RunContext, opts: LineupOptions) {
               minutesPlayed: p.minutesPlayed,
               subOnMinute: p.subOnMinute,
               subOffMinute: p.subOffMinute,
+              assists: p.assists,
               source: "espn" as const,
             });
           }
@@ -328,6 +330,7 @@ async function runLineups(ctx: RunContext, opts: LineupOptions) {
         await db.transaction(async (tx) => {
           await tx.delete(appearances).where(and(eq(appearances.matchId, m.id), eq(appearances.source, "espn")));
           await tx.insert(appearances).values(unique);
+          await applyMatchDetails(tx, m, e, (espnId) => espnPlayer.get(espnId));
         });
         stored++;
       }
@@ -336,6 +339,7 @@ async function runLineups(ctx: RunContext, opts: LineupOptions) {
       if (!opts.dryRun) {
         await db.insert(seasonCoverage).values({ seasonId: season.id, lineups: level }).onConflictDoUpdate({ target: seasonCoverage.seasonId, set: { lineups: level } });
         await rebuildLineupStats(db, season.id);
+        await rebuildDetailStats(db, season.id);
       }
       summary.push({ season: season.label, matches: ours.length, mapped: eventOf.size, lineups: stored, skipped, remapped });
       ctx.log(`${season.label}: ${stored}/${ours.length} lineups (${eventOf.size} mapped, ${skipped} skipped${remapped ? `, ${remapped} moved to ESPN's correct duplicate` : ""})${outOfBudget() ? "; request budget used, continuing next run" : ""}`);

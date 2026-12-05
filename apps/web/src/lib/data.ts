@@ -15,6 +15,7 @@ export interface SeasonInfo {
   status: "upcoming" | "current" | "finished";
   scorers: "none" | "partial" | "full";
   playerStats: "none" | "partial" | "full";
+  assists: "none" | "partial" | "full";
 }
 
 export interface TableRow {
@@ -63,6 +64,9 @@ export interface SquadRow {
   minutes: number | null;
   goals: number | null;
   penaltyGoals: number | null;
+  assists: number | null;
+  yellowCards: number | null;
+  redCards: number | null;
 }
 
 function lifetime(status: SeasonInfo["status"]) {
@@ -73,8 +77,8 @@ function lifetime(status: SeasonInfo["status"]) {
 const short = (name: string, shortName: string | null) => shortName ?? name;
 
 async function seasonRow(where: ReturnType<typeof sql>): Promise<SeasonInfo | null> {
-  const r = await db().execute<{ id: number; label: string; start_year: number; status: SeasonInfo["status"]; scorers: string | null; player_stats: string | null }>(sql`
-    select s.id, s.label, s.start_year, s.status, c.scorers, c.player_stats
+  const r = await db().execute<{ id: number; label: string; start_year: number; status: SeasonInfo["status"]; scorers: string | null; player_stats: string | null; assists: string | null }>(sql`
+    select s.id, s.label, s.start_year, s.status, c.scorers, c.player_stats, c.assists
     from seasons s left join season_coverage c on c.season_id = s.id
     where ${where} limit 1`);
   const s = r.rows[0];
@@ -86,6 +90,7 @@ async function seasonRow(where: ReturnType<typeof sql>): Promise<SeasonInfo | nu
     status: s.status,
     scorers: (s.scorers ?? "none") as SeasonInfo["scorers"],
     playerStats: (s.player_stats ?? "none") as SeasonInfo["playerStats"],
+    assists: (s.assists ?? "none") as SeasonInfo["assists"],
   };
 }
 
@@ -209,6 +214,29 @@ export async function getTopScorers(season: SeasonInfo, limit = 20): Promise<Sco
   return r.rows;
 }
 
+export interface AssisterRow {
+  slug: string;
+  name: string;
+  clubs: { slug: string; shortName: string }[];
+  assists: number;
+}
+
+/** Most assists in a season, from ESPN's per-match player stats (2002-03 on). */
+export async function getTopAssisters(season: SeasonInfo, limit = 20): Promise<AssisterRow[]> {
+  "use cache";
+  lifetime(season.status);
+  const r = await db().execute<{ slug: string; name: string; clubs: { slug: string; shortName: string }[]; assists: number }>(sql`
+    select p.slug, p.name,
+           json_agg(distinct jsonb_build_object('slug', t.slug, 'shortName', coalesce(t.short_name, t.name))) clubs,
+           sum(a.assists)::int assists
+    from appearances a join matches m on m.id = a.match_id join players p on p.id = a.player_id join teams t on t.id = a.team_id
+    where m.season_id = ${season.id} and a.assists > 0
+    group by p.id, p.slug, p.name
+    order by assists desc, p.name
+    limit ${limit}`);
+  return r.rows;
+}
+
 export interface ClubSeason {
   slug: string;
   name: string;
@@ -223,8 +251,8 @@ export async function getClubSeason(season: SeasonInfo, clubSlug: string): Promi
     where t.slug = ${clubSlug} and x.season_id = ${season.id}`);
   const t = club.rows[0];
   if (!t) return null;
-  const squad = await db().execute<{ slug: string; name: string; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null }>(sql`
-    select p.slug, p.name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.goals, x.penalty_goals
+  const squad = await db().execute<{ slug: string; name: string; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null; assists: number | null; yellow_cards: number | null; red_cards: number | null }>(sql`
+    select p.slug, p.name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.goals, x.penalty_goals, x.assists, x.yellow_cards, x.red_cards
     from player_team_season_stats x join players p on p.id = x.player_id
     where x.season_id = ${season.id} and x.team_id = ${t.id}
     order by x.appearances desc nulls last, x.goals desc nulls last, p.name`);
@@ -240,6 +268,9 @@ export async function getClubSeason(season: SeasonInfo, clubSlug: string): Promi
       minutes: x.minutes_played,
       goals: x.goals,
       penaltyGoals: x.penalty_goals,
+      assists: x.assists,
+      yellowCards: x.yellow_cards,
+      redCards: x.red_cards,
     })),
   };
 }
@@ -438,6 +469,7 @@ export interface PlayerSeason {
   minutes: number | null;
   goals: number | null;
   penaltyGoals: number | null;
+  assists: number | null;
   scorersComplete: boolean;
 }
 
@@ -466,8 +498,8 @@ export async function getPlayer(slug: string): Promise<Player | null> {
   cacheLife("hours");
   const p = (await db().execute<{ id: number; slug: string; name: string }>(sql`select id, slug, name from players where slug = ${slug}`)).rows[0];
   if (!p) return null;
-  const seasons = await db().execute<{ label: string; slug: string; name: string; short_name: string | null; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null; scorers: string | null }>(sql`
-    select s.label, t.slug, t.name, t.short_name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.goals, x.penalty_goals, c.scorers
+  const seasons = await db().execute<{ label: string; slug: string; name: string; short_name: string | null; appearances: number | null; starts: number | null; sub_appearances: number | null; minutes_played: number | null; goals: number | null; penalty_goals: number | null; assists: number | null; scorers: string | null }>(sql`
+    select s.label, t.slug, t.name, t.short_name, x.appearances, x.starts, x.sub_appearances, x.minutes_played, x.assists, x.goals, x.penalty_goals, c.scorers
     from player_team_season_stats x join seasons s on s.id = x.season_id join teams t on t.id = x.team_id
     left join season_coverage c on c.season_id = s.id
     where x.player_id = ${p.id}
@@ -499,6 +531,7 @@ export async function getPlayer(slug: string): Promise<Player | null> {
       minutes: x.minutes_played,
       goals: x.goals,
       penaltyGoals: x.penalty_goals,
+      assists: x.assists,
       scorersComplete: x.scorers === "full",
     })),
     bigGames: games.rows.map((x) => ({
@@ -554,6 +587,7 @@ export interface MatchGoal {
   side: "home" | "away";
   type: "goal" | "penalty_goal" | "own_goal";
   player: { slug: string | null; name: string };
+  assist: { slug: string; name: string } | null;
   minute: number | null;
   addedTime: number | null;
 }
@@ -567,6 +601,8 @@ export interface LineupPlayer {
   minutes: number | null;
   subOn: number | null;
   subOff: number | null;
+  assists: number | null;
+  cards: { type: "yellow_card" | "second_yellow" | "red_card"; minute: number | null; addedTime: number | null }[];
 }
 
 export interface MatchMeeting {
@@ -605,28 +641,44 @@ export async function getMatch(label: string, homeSlug: string, awaySlug: string
   const m = r.rows[0];
   if (!m) return null;
 
-  const events = await db().execute<{ type: MatchGoal["type"]; team_id: number; slug: string | null; name: string | null; raw: string | null; minute: number | null; added: number | null }>(sql`
-    select e.type, e.team_id, p.slug, p.name, e.player_name_raw raw, e.minute, e.added_time added
-    from match_events e left join players p on p.id = e.player_id
+  const events = await db().execute<{ type: MatchGoal["type"]; team_id: number; slug: string | null; name: string | null; raw: string | null; minute: number | null; added: number | null; a_slug: string | null; a_name: string | null }>(sql`
+    select e.type, e.team_id, p.slug, p.name, e.player_name_raw raw, e.minute, e.added_time added, ap.slug a_slug, ap.name a_name
+    from match_events e left join players p on p.id = e.player_id left join players ap on ap.id = e.assist_player_id
     where e.match_id = ${m.id} and e.type in ('goal', 'penalty_goal', 'own_goal')
     order by e.minute nulls last, e.added_time nulls first, e.id`);
   const goals: MatchGoal[] = events.rows.map((e) => {
     const forHome = e.type === "own_goal" ? e.team_id === m.away_id : e.team_id === m.home_id;
-    return { side: forHome ? "home" : "away", type: e.type, player: { slug: e.slug, name: e.name ?? e.raw ?? "Unknown" }, minute: e.minute, addedTime: e.added };
+    return { side: forHome ? "home" : "away", type: e.type, player: { slug: e.slug, name: e.name ?? e.raw ?? "Unknown" }, assist: e.a_slug && e.a_name ? { slug: e.a_slug, name: e.a_name } : null, minute: e.minute, addedTime: e.added };
   });
   const count = (side: "home" | "away") => goals.filter((g) => g.side === side).length;
 
-  const apps = await db().execute<{ team_id: number; slug: string; name: string; started: boolean; shirt_number: number | null; position: string | null; minutes_played: number | null; sub_on_minute: number | null; sub_off_minute: number | null }>(sql`
-    select a.team_id, p.slug, p.name, a.started, a.shirt_number, a.position, a.minutes_played, a.sub_on_minute, a.sub_off_minute
+  const apps = await db().execute<{ team_id: number; player_id: number; slug: string; name: string; started: boolean; shirt_number: number | null; position: string | null; minutes_played: number | null; sub_on_minute: number | null; sub_off_minute: number | null; assists: number | null }>(sql`
+    select a.team_id, a.player_id, p.slug, p.name, a.started, a.shirt_number, a.position, a.minutes_played, a.sub_on_minute, a.sub_off_minute, a.assists
     from appearances a join players p on p.id = a.player_id
     where a.match_id = ${m.id}
     order by a.started desc, a.sub_on_minute nulls first,
              case left(a.position, 1) when 'G' then 0 when 'D' then 1 when 'M' then 2 when 'F' then 3 else 4 end,
              a.shirt_number nulls last, p.name`);
+  const cardRows = await db().execute<{ player_id: number; type: LineupPlayer["cards"][number]["type"]; minute: number | null; added: number | null }>(sql`
+    select e.player_id, e.type, e.minute, e.added_time added from match_events e
+    where e.match_id = ${m.id} and e.player_id is not null and e.type in ('yellow_card', 'second_yellow', 'red_card')
+    order by e.minute nulls last, e.added_time nulls first`);
+  const cardsOf = (playerId: number) => cardRows.rows.filter((c) => c.player_id === playerId).map((c) => ({ type: c.type, minute: c.minute, addedTime: c.added }));
   const lineup = (teamId: number): LineupPlayer[] =>
     apps.rows
       .filter((a) => a.team_id === teamId)
-      .map((a) => ({ slug: a.slug, name: a.name, started: a.started, shirtNumber: a.shirt_number, position: a.position, minutes: a.minutes_played, subOn: a.sub_on_minute, subOff: a.sub_off_minute }));
+      .map((a) => ({
+        slug: a.slug,
+        name: a.name,
+        started: a.started,
+        shirtNumber: a.shirt_number,
+        position: a.position,
+        minutes: a.minutes_played,
+        subOn: a.sub_on_minute,
+        subOff: a.sub_off_minute,
+        assists: a.assists,
+        cards: cardsOf(a.player_id),
+      }));
 
   const meetings = await db().execute<{ label: string; date: string; h_slug: string; h_name: string; h_short: string | null; a_slug: string; a_name: string; a_short: string | null; hs: number; as: number }>(sql`
     select s.label, m.match_date::text date, h.slug h_slug, h.name h_name, h.short_name h_short, a.slug a_slug, a.name a_name, a.short_name a_short,

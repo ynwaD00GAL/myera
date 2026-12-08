@@ -37,7 +37,7 @@ export function Tabs({ items, active }: { items: { href: string; label: string }
         <Link
           key={t.href}
           href={t.href}
-          className={`-mb-px border-b-2 px-3 py-2 ${t.href === active ? "border-foreground font-semibold" : "border-transparent text-foreground/60 hover:text-foreground"}`}
+          className={`-mb-px border-b-2 px-3 py-2 ${t.href === active ? "border-club font-semibold" : "border-transparent text-foreground/60 hover:text-foreground"}`}
         >
           {t.label}
         </Link>

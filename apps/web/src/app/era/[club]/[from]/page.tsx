@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PositionChart } from "@/components/position-chart";
 import { Card, Note, PageTitle, Skeleton } from "@/components/ui";
 import { getEra, relegationPlaces, type Era, type EraMatch, type EraPlayer } from "@/lib/data";
-import { ERA_COOKIE, parseEraCookie } from "@/lib/era-cookie";
 import { formatDate, matchHref, ordinal, signed } from "@/lib/format";
+import { getMyEra } from "@/lib/my-era";
 import { saveEra } from "../../actions";
 
 export default function EraDashboard({ params }: PageProps<"/era/[club]/[from]">) {
@@ -50,7 +49,7 @@ function summarise(era: Era) {
 async function Dashboard({ clubSlug, from }: { clubSlug: string; from: string }) {
   const era = await getEra(clubSlug, from);
   if (!era) notFound();
-  const saved = parseEraCookie((await cookies()).get(ERA_COOKIE)?.value);
+  const saved = await getMyEra();
   const isSaved = saved?.club === era.club.slug && saved.from === era.from;
   const t = summarise(era);
 
@@ -67,7 +66,7 @@ async function Dashboard({ clubSlug, from }: { clubSlug: string; from: string })
             <form action={saveEra}>
               <input type="hidden" name="club" value={era.club.slug} />
               <input type="hidden" name="from" value={era.from} />
-              <button className="rounded-md bg-foreground px-3 py-1.5 font-semibold text-background">Make this my era</button>
+              <button className="rounded-md bg-club px-3 py-1.5 font-semibold text-club-ink">Make this my era</button>
             </form>
           )}
           <Link href="/era" className="text-foreground/60 hover:underline">

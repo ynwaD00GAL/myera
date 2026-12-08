@@ -1,10 +1,9 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { Suspense } from "react";
 import { EraPicker } from "@/components/era-picker";
 import { PageTitle, Skeleton } from "@/components/ui";
 import { getClubOptions, getSeasons } from "@/lib/data";
-import { ERA_COOKIE, parseEraCookie } from "@/lib/era-cookie";
+import { getMyEra } from "@/lib/my-era";
 import { saveEra } from "./actions";
 
 export const metadata = { title: "Your era" };
@@ -21,7 +20,7 @@ export default function EraPage() {
 }
 
 async function Picker() {
-  const saved = parseEraCookie((await cookies()).get(ERA_COOKIE)?.value);
+  const saved = await getMyEra();
   const [clubs, seasons] = await Promise.all([getClubOptions(), getSeasons()]);
   const savedClub = saved && clubs.find((c) => c.slug === saved.club);
   return (
@@ -35,7 +34,17 @@ async function Picker() {
         </p>
       )}
       <EraPicker clubs={clubs} seasons={seasons.map((s) => s.label).reverse()} initial={saved} action={saveEra} />
-      <p className="text-xs text-foreground/50">Your choice is remembered on this device (a cookie). Accounts come later.</p>
+      {saved?.account ? (
+        <p className="text-xs text-foreground/50">Saved to your account. Changing your club also changes the site&apos;s colours.</p>
+      ) : (
+        <p className="text-xs text-foreground/50">
+          Your choice is remembered on this device (a cookie).{" "}
+          <Link href="/sign-up" className="underline hover:text-foreground">
+            Create an account
+          </Link>{" "}
+          to keep it everywhere and see the site in your club&apos;s colours.
+        </p>
+      )}
     </div>
   );
 }

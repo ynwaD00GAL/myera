@@ -1,11 +1,10 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { Suspense } from "react";
 import { LeagueTable } from "@/components/league-table";
 import { MatchList } from "@/components/match-list";
 import { Card, MoreLink, PageTitle, Skeleton } from "@/components/ui";
 import { getClubOptions, getCurrentSeason, getMatches, getTable, relegationPlaces } from "@/lib/data";
-import { ERA_COOKIE, parseEraCookie } from "@/lib/era-cookie";
+import { getMyEra } from "@/lib/my-era";
 
 export default function Home() {
   return (
@@ -16,8 +15,8 @@ export default function Home() {
 }
 
 async function CurrentSeason() {
-  // Reading the cookie makes this render per request (never at build time, when there's no database).
-  const era = parseEraCookie((await cookies()).get(ERA_COOKIE)?.value);
+  // Reading the session/cookie makes this render per request (never at build time, when there's no database).
+  const era = await getMyEra();
   const season = await getCurrentSeason();
   if (!season) return <PageTitle sub="The worker hasn't loaded any seasons yet.">MyEra</PageTitle>;
 

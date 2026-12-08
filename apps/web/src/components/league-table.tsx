@@ -57,7 +57,7 @@ export function LeagueTable({
               className={[
                 "border-b border-foreground/5",
                 i === cutoff ? "border-t border-t-red-500/40" : "",
-                r.slug === highlight ? "bg-foreground/5 font-semibold" : "",
+                r.slug === highlight ? "bg-club/10 font-semibold shadow-[inset_3px_0_0_var(--club)]" : "",
               ].join(" ")}
             >
               <td className={`py-1.5 pr-2 text-right ${down ? "text-red-600 dark:text-red-400" : "text-foreground/60"}`}>{r.position}</td>

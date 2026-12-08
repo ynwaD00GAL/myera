@@ -38,6 +38,9 @@ jobs:
         working-directory: apps/web
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/myera_test
+          # Throwaway values for this job only; production's secret lives in the Unraid stack's .env.
+          BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+          BETTER_AUTH_URL: http://localhost:3000
         run: |
           node test/seed.ts
           pnpm exec next start --port 3000 > next.log 2>&1 &

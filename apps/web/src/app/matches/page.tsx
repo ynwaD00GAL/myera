@@ -146,7 +146,7 @@ function FilterForm({ filters, seasons, clubs }: { filters: MatchFilters; season
         </select>
       </label>
       <div className="flex items-end gap-3">
-        <button className="rounded-md bg-foreground px-4 py-1.5 text-sm font-semibold text-background">Show</button>
+        <button className="rounded-md bg-club px-4 py-1.5 text-sm font-semibold text-club-ink">Show</button>
         <Link href="/matches" className="text-sm text-foreground/60 hover:text-foreground hover:underline">
           Clear
         </Link>

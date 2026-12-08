@@ -13,6 +13,7 @@
   "dependencies": {
     "@myera/db": "workspace:*",
     "@myera/stats": "workspace:*",
+    "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
     "next": "16.5.0",
     "react": "19.3.1",

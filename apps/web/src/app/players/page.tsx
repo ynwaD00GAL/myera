@@ -31,7 +31,7 @@ async function Results({ q }: { q: string }) {
           aria-label="Search players"
           className="flex-1 rounded-md border border-foreground/20 bg-background px-3 py-2"
         />
-        <button className="rounded-md bg-foreground px-4 py-2 text-sm font-semibold text-background">Search</button>
+        <button className="rounded-md bg-club px-4 py-2 text-sm font-semibold text-club-ink">Search</button>
       </form>
       <h2 className="mb-2 font-semibold">{q ? `Results for “${q}”` : "Top scorers"}</h2>
       {players.length === 0 ? (

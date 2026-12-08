@@ -13,6 +13,9 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL}
+      # Accounts (Better Auth): signs session cookies; the site's public address.
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://192.168.4.30:3000}
     labels:
       net.unraid.docker.webui: "http://[IP]:[PORT:3000]/"
 

@@ -135,7 +135,7 @@ function FilterForm({ filters, seasons, clubs }: { filters: GoalFilters; seasons
         </select>
       </label>
       <div className="col-span-2 flex items-end gap-3 sm:col-span-1 lg:col-span-2">
-        <button className="rounded-md bg-foreground px-4 py-1.5 text-sm font-semibold text-background">Show goals</button>
+        <button className="rounded-md bg-club px-4 py-1.5 text-sm font-semibold text-club-ink">Show goals</button>
         <Link href="/goals" className="text-sm text-foreground/60 hover:text-foreground hover:underline">
           Clear
         </Link>

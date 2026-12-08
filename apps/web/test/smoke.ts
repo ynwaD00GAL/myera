@@ -31,7 +31,11 @@ const pages: [path: string, ...expected: string[]][] = [
   ["/era", "Amber City"],
   ["/era/reds-fc/2000-01", "Sam Striker", "Green Athletic"],
   ["/sign-up", "Create an account", "Amber City", "The season you started watching"],
-  ["/sign-in", "Sign in", "Create an account"],
+  ["/sign-in", "Sign in", "Create an account", "Forgot password?"],
+  ["/sign-in?reset=1", "Password changed"],
+  ["/forgot-password", "Reset your password", "Email me a reset link"],
+  ["/reset-password?token=abc", "New password again"],
+  ["/reset-password?error=INVALID_TOKEN", "expired or was already used"],
   ["/api/health", '"status":"ok"'],
 ];
 const missing = ["/seasons/1980-81", "/goals?season=1980-81", "/matches?club=nobody-fc", "/seasons/2000-01/amber-city", "/seasons/2000-01/matches/green-athletic-v-amber-city", "/players/nobody", "/era/nobody-fc/2000-01"];

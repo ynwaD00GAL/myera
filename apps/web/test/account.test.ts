@@ -1,8 +1,9 @@
 import { users, type Db } from "@myera/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getFollow, saveFollow, validEra } from "@/lib/account";
 import { CLUB_COLORS, clubThemeCss, contrast } from "@/lib/club-colors";
 import { PL_TEAMS } from "../../../packages/sources/src/teams.ts";
+import { resetPasswordEmail, sendEmail } from "@/lib/email";
 import { useFixtureDb } from "./pglite.ts";
 
 let close: () => Promise<void>;
@@ -60,5 +61,40 @@ describe("club colours", () => {
     const css = clubThemeCss();
     expect(css.split("\n")).toHaveLength(Object.keys(CLUB_COLORS).length);
     expect(css).toContain('html[data-club="liverpool"]{--club:#c8102e;--club-ink:#ffffff;');
+  });
+});
+
+describe("password reset email", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("links to the reset URL and escapes the name in HTML", () => {
+    const e = resetPasswordEmail("a@example.test", "<Al>", "https://myera.test/api/auth/reset-password/tok?callbackURL=%2Freset-password");
+    expect(e.subject).toBe("Reset your MyEra password");
+    expect(e.text).toContain("https://myera.test/api/auth/reset-password/tok?callbackURL=%2Freset-password");
+    expect(e.html).toContain("Hi &lt;Al&gt;,");
+    expect(e.html).not.toContain("<Al>");
+  });
+
+  it("posts to Resend with the key and sender from the environment", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubEnv("EMAIL_FROM", "MyEra <hello@myera.test>");
+    const fetch = vi.fn(async () => new Response('{"id":"1"}', { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await sendEmail(resetPasswordEmail("a@example.test", "Al", "https://x.test/r"));
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer re_test");
+    expect(JSON.parse(init.body as string)).toMatchObject({ from: "MyEra <hello@myera.test>", to: ["a@example.test"], subject: "Reset your MyEra password" });
+  });
+
+  it("fails loudly when Resend refuses or no key is set", async () => {
+    vi.stubEnv("RESEND_API_KEY", "");
+    await expect(sendEmail(resetPasswordEmail("a@example.test", "", "u"))).rejects.toThrow(/RESEND_API_KEY/);
+    vi.stubEnv("RESEND_API_KEY", "re_test");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"message":"domain not verified"}', { status: 403 })));
+    await expect(sendEmail(resetPasswordEmail("a@example.test", "", "u"))).rejects.toThrow(/403.*domain not verified/);
   });
 });

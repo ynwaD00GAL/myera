@@ -20,6 +20,12 @@ export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
 
 async function Form({ searchParams }: { searchParams: PageProps<"/sign-in">["searchParams"] }) {
   if (await getSessionUser()) redirect("/account");
-  const next = (await searchParams).next;
-  return <SignInForm action={signIn} next={typeof next === "string" ? next : undefined} />;
+  const { next, reset } = await searchParams;
+  return (
+    <SignInForm
+      action={signIn}
+      next={typeof next === "string" ? next : undefined}
+      notice={reset ? "Password changed. Sign in with your new password." : undefined}
+    />
+  );
 }

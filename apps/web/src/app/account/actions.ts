@@ -4,12 +4,14 @@ import { isAPIError } from "better-auth/api";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getFollow, saveFollow, validEra } from "@/lib/account";
-import { auth, getSessionUser } from "@/lib/auth";
+import { auth, getSessionUser, resetEnabled } from "@/lib/auth";
 import { THEME_COOKIE } from "@/lib/club-colors";
 import { ERA_COOKIE } from "@/lib/era-cookie";
 
 export interface FormState {
   error?: string;
+  /** Shown instead of the form once it has done its job. */
+  done?: string;
   /** What the user typed (never the password), so the form keeps it after an error. */
   values?: Record<string, string>;
 }
@@ -80,6 +82,59 @@ export async function signOut() {
   await auth().api.signOut({ headers: await headers() });
   await setTheme(null);
   redirect("/");
+}
+
+// Reset emails per address and per client, kept in memory (one web process). Stops someone
+// flooding an inbox or burning the Resend quota; Better Auth's own rate limit only covers
+// its HTTP endpoints, not these Server Actions.
+const resetRequests = new Map<string, number[]>();
+function tooManyResets(key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const recent = (resetRequests.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (recent.length >= max) return true;
+  resetRequests.set(key, [...recent, now]);
+  if (resetRequests.size > 10_000) resetRequests.clear();
+  return false;
+}
+
+const RESET_SENT =
+  "If there's an account for that address, we've sent it a link to choose a new password. It expires in an hour. Check your spam folder if it doesn't arrive in a few minutes.";
+
+/** Email a password reset link. The answer is the same whether or not the account exists. */
+export async function requestPasswordReset(_: FormState, form: FormData): Promise<FormState> {
+  const email = field(form, "email").toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "Enter your email address.", values: { email } };
+  if (!resetEnabled()) return { error: "Password reset by email isn't set up on this site yet.", values: { email } };
+
+  const h = await headers();
+  const client = h.get("cf-connecting-ip") ?? h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+  if (tooManyResets(`ip:${client}`, 5, 15 * 60_000)) {
+    return { error: "Too many reset requests. Try again in a few minutes.", values: { email } };
+  }
+  // A repeat for the same address within a few minutes is answered without another email.
+  if (!tooManyResets(`email:${email}`, 1, 3 * 60_000)) {
+    try {
+      await auth().api.requestPasswordReset({ body: { email, redirectTo: "/reset-password" }, headers: h });
+    } catch (e) {
+      return { error: authError(e, "Couldn't send the reset email."), values: { email } };
+    }
+  }
+  return { done: RESET_SENT };
+}
+
+/** Set a new password from the emailed link's token, then sign in with it. */
+export async function resetPassword(_: FormState, form: FormData): Promise<FormState> {
+  const token = field(form, "token");
+  const password = String(form.get("password") ?? "");
+  const confirm = String(form.get("confirm") ?? "");
+  if (password !== confirm) return { error: "The two passwords don't match." };
+  try {
+    await auth().api.resetPassword({ body: { token, newPassword: password }, headers: await headers() });
+  } catch (e) {
+    const message = authError(e, "Couldn't change the password.");
+    return { error: /token/i.test(message) ? "This reset link has expired or was already used. Ask for a new one." : message };
+  }
+  redirect("/sign-in?reset=1");
 }
 
 /** Save the signed-in user's club and start season (onboarding and settings). */

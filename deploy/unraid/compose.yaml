@@ -16,6 +16,9 @@ services:
       # Accounts (Better Auth): signs session cookies; the site's public address.
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://192.168.4.30:3000}
+      # Password reset emails (Resend). Without a key, "Forgot password?" says reset isn't set up.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
     labels:
       net.unraid.docker.webui: "http://[IP]:[PORT:3000]/"
 

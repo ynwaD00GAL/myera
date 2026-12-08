@@ -5,6 +5,12 @@ import { nextCookies } from "better-auth/next-js";
 import { io } from "next/cache";
 import { headers } from "next/headers";
 import { db } from "./db";
+import { emailEnabled, resetPasswordEmail, sendEmail } from "./email";
+
+/** Password reset works when emails can be sent, or in development (links are logged). */
+export function resetEnabled(): boolean {
+  return emailEnabled() || process.env.NODE_ENV !== "production";
+}
 
 function createAuth() {
   return betterAuth({
@@ -17,8 +23,24 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
-      // No email provider yet, so addresses aren't verified and there's no reset link.
+      // Addresses aren't verified yet (sign-up doesn't send an email).
       requireEmailVerification: false,
+      ...(resetEnabled() && {
+        sendResetPassword: async ({ user, url }) => {
+          if (!emailEnabled()) {
+            // Development without a Resend key: the link goes to the server console instead.
+            console.info(`[auth] password reset link for ${user.email}: ${url}`);
+            return;
+          }
+          // Not awaited by the request, so the response time doesn't reveal whether the address exists.
+          void sendEmail(resetPasswordEmail(user.email, user.name, url)).catch((e) =>
+            console.error("[auth] couldn't send the password reset email:", e),
+          );
+        },
+        resetPasswordTokenExpiresIn: 60 * 60,
+        // A reset signs the account out everywhere, in case someone else had the old password.
+        revokeSessionsOnPasswordReset: true,
+      }),
     },
     session: {
       expiresIn: 60 * 60 * 24 * 30,

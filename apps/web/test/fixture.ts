@@ -200,5 +200,12 @@ export async function seedFixture(db: Db) {
     { matchId: m2, type: "goal", teamId: team.reds!, playerId: player.striker!, minute: 88, source: "wikipedia" },
   ]);
 
+  // White Town 1-1 Greens: both scorers known only by the source's name (no player row).
+  const m3 = match["2000-01:whites-greens"]!;
+  await db.insert(matchEvents).values([
+    { matchId: m3, type: "goal", teamId: team.greens!, playerNameRaw: "Gus Green", minute: 20, source: "wikipedia" },
+    { matchId: m3, type: "goal", teamId: team.whites!, playerNameRaw: "Walt White", minute: 60, source: "wikipedia" },
+  ]);
+
   return { team, player, season, match };
 }

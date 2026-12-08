@@ -5,6 +5,7 @@ import {
   getClubSeasonLabels,
   getCurrentSeason,
   getEra,
+  getGoals,
   getMatch,
   getMatches,
   getPlayer,
@@ -223,5 +224,47 @@ describe("match page", () => {
   it("returns null for a match that didn't happen", async () => {
     expect(await getMatch("2000-01", "green-athletic", "amber-city")).toBeNull();
     expect(await getMatch("1999-00", "reds-fc", "blue-rovers")).toBeNull();
+  });
+});
+
+describe("goals", () => {
+  const brief = (rows: Awaited<ReturnType<typeof getGoals>>) =>
+    rows!.rows.map((g) => `${g.date} ${g.minute}${g.addedTime ? `+${g.addedTime}` : ""} ${g.scorer.name} ${g.type} ${g.side} ${g.scoreAfter ? `${g.scoreAfter.home}-${g.scoreAfter.away}` : "?"} ${g.moment ?? "-"}`);
+
+  it("lists a season's goals newest first, each match in minute order, with the score after each goal", async () => {
+    const list = await getGoals({ season: "2000-01" });
+    expect(brief(list)).toEqual([
+      "2001-05-12 5 Sam Striker goal home ? -", // 5-0 with only two scorers known: no running score
+      "2001-05-12 88 Sam Striker goal home ? -",
+      "2000-08-19 10 Sam Striker goal home 1-0 winner",
+      "2000-08-19 45+2 Sam Striker penalty_goal home 2-0 -",
+      "2000-08-19 70 Bo Back own_goal home 3-0 -", // a Blues player, for Reds
+      "2000-08-19 20 Gus Green goal away 0-1 -",
+      "2000-08-19 60 Walt White goal home 1-1 equaliser",
+    ]);
+    expect(list!.rows[2]).toMatchObject({ season: "2000-01", home: { slug: "reds-fc", shortName: "Reds" }, away: { slug: "blue-rovers" }, homeScore: 3, awayScore: 0, assist: { slug: "ana-assist", name: "Ana Assist" } });
+    expect(list!.rows[5]!.scorer).toEqual({ slug: null, name: "Gus Green" });
+    expect(list!.summary).toEqual({ goals: 7, penalties: 1, ownGoals: 1, withAssist: 1, withMinute: 7, byPeriod: [2, 1, 1, 1, 1, 1], scored: 33 });
+    expect(list).toMatchObject({ total: 7, page: 1, pageSize: 100 });
+  });
+
+  it("filters by club scored for and against, type and scorer", async () => {
+    expect((await getGoals({ season: "2000-01", club: "blue-rovers" }))!.total).toBe(0); // Back's own goal counts for Reds
+    const conceded = await getGoals({ season: "2000-01", against: "blue-rovers" });
+    expect(conceded!.rows.map((g) => g.minute)).toEqual([10, 45, 70]);
+    expect(conceded!.summary.scored).toBe(9); // Blues conceded 9 that season
+    expect((await getGoals({ season: "2000-01", club: "reds-fc" }))!.summary).toMatchObject({ goals: 5, scored: 15 });
+    const own = await getGoals({ type: "own_goal" });
+    expect(own!.rows.map((g) => g.scorer.name)).toEqual(["Bo Back"]);
+    expect(own!.summary.scored).toBeNull(); // no "unknown scorer" count when filtering by type
+    expect((await getGoals({ scorer: "STRIKER" }))!.total).toBe(4);
+    expect((await getGoals({ scorer: "zivkovic" }))!.total).toBe(0);
+  });
+
+  it("sorts oldest first or by latest minute, pages, and rejects an unknown season", async () => {
+    expect((await getGoals({ sort: "oldest" }))!.rows[0]!.minute).toBe(10);
+    expect((await getGoals({ sort: "latest" }))!.rows.map((g) => g.minute).slice(0, 2)).toEqual([88, 70]);
+    expect(await getGoals({ page: 2 })).toMatchObject({ rows: [], total: 7, page: 2 });
+    expect(await getGoals({ season: "1980-81" })).toBeNull();
   });
 });

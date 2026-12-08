@@ -23,11 +23,13 @@ const pages: [path: string, ...expected: string[]][] = [
   ["/players", "Sam Striker"],
   ["/players?q=zivkovic", "Živković"],
   ["/players/sam-striker", "Sam Striker", "Greens"],
+  ["/goals", "Sam Striker", "Ana Assist", "Equaliser", "Winner"],
+  ["/goals?season=2000-01&type=own_goal", "Bo Back", "Own goal"],
   ["/era", "Amber City"],
   ["/era/reds-fc/2000-01", "Sam Striker", "Green Athletic"],
   ["/api/health", '"status":"ok"'],
 ];
-const missing = ["/seasons/1980-81", "/seasons/2000-01/amber-city", "/seasons/2000-01/matches/green-athletic-v-amber-city", "/players/nobody", "/era/nobody-fc/2000-01"];
+const missing = ["/seasons/1980-81", "/goals?season=1980-81", "/seasons/2000-01/amber-city", "/seasons/2000-01/matches/green-athletic-v-amber-city", "/players/nobody", "/era/nobody-fc/2000-01"];
 
 let failures = 0;
 const fail = (path: string, why: string) => {

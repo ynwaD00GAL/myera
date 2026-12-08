@@ -17,6 +17,7 @@ export async function SeasonHeader({ season, tab }: { season: SeasonInfo; tab: "
         items={[
           { href: base, label: "Table" },
           { href: `${base}/matches`, label: "Results & fixtures" },
+          { href: `/goals?season=${season.label}`, label: "Goals" },
         ]}
       />
     </>

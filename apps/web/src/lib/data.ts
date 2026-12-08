@@ -717,3 +717,217 @@ export async function getMatch(label: string, homeSlug: string, awaySlug: string
     })),
   };
 }
+
+// ---------- Goals ----------
+
+export type GoalType = "goal" | "penalty_goal" | "own_goal";
+export type GoalSort = "newest" | "oldest" | "latest";
+
+export interface GoalFilters {
+  /** Season label; omitted = every season. */
+  season?: string;
+  /** Goals scored for this club (own goals count for the club they were scored for). */
+  club?: string;
+  /** Goals conceded by this club. */
+  against?: string;
+  type?: GoalType;
+  /** Part of the scorer's name (accents and case ignored). */
+  scorer?: string;
+  sort?: GoalSort;
+  page?: number;
+}
+
+export interface GoalRow {
+  id: number;
+  season: string;
+  date: string;
+  home: { slug: string; shortName: string };
+  away: { slug: string; shortName: string };
+  homeScore: number;
+  awayScore: number;
+  /** The side the goal counted for. */
+  side: "home" | "away";
+  type: GoalType;
+  scorer: { slug: string | null; name: string };
+  assist: { slug: string; name: string } | null;
+  minute: number | null;
+  addedTime: number | null;
+  /** Score straight after this goal; null unless every goal of the match is known with its minute. */
+  scoreAfter: { home: number; away: number } | null;
+  /** winner: put the winning side ahead for good. equaliser: levelled the score. */
+  moment: "winner" | "equaliser" | null;
+}
+
+export interface GoalSummary {
+  goals: number;
+  penalties: number;
+  ownGoals: number;
+  withAssist: number;
+  withMinute: number;
+  /** Goals per period: 1-15, 16-30, 31-45+, 46-60, 61-75, 76-90+. */
+  byPeriod: number[];
+  /** Goals in the matches the filters cover (season / club / against), from the scores; null when filtering by type or scorer. */
+  scored: number | null;
+}
+
+export interface GoalList {
+  rows: GoalRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: GoalSummary;
+}
+
+const GOALS_PAGE_SIZE = 100;
+// Same folding as searchPlayers.
+const FOLD_FROM = "áàâäãåçéèêëíìîïñóòôöõøúùûüýÿæœšžćčđłńśźżğış";
+const FOLD_TO = "aaaaaaceeeeiiiinoooooouuuuyyaoszccdlnszzgis";
+
+/** Every Premier League goal we have a scorer for, filtered and paged. null if the season is unknown. */
+export async function getGoals(filters: GoalFilters): Promise<GoalList | null> {
+  "use cache";
+  let seasonId: number | null = null;
+  if (filters.season) {
+    const s = await getSeason(filters.season);
+    if (!s) return null;
+    seasonId = s.id;
+    lifetime(s.status);
+  } else cacheLife("minutes");
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
+  const sort = filters.sort ?? "newest";
+
+  // Matches in scope (season, and the clubs involved) and the goals counted per side.
+  const matchScope = sql.join(
+    [
+      sql`m.status in ('finished', 'live')`,
+      seasonId !== null ? sql`m.season_id = ${seasonId}` : sql`true`,
+      filters.club ? sql`(m.home_team_id = (select id from teams where slug = ${filters.club}) or m.away_team_id = (select id from teams where slug = ${filters.club}))` : sql`true`,
+      filters.against ? sql`(m.home_team_id = (select id from teams where slug = ${filters.against}) or m.away_team_id = (select id from teams where slug = ${filters.against}))` : sql`true`,
+    ],
+    sql` and `,
+  );
+  const goalFilter = sql.join(
+    [
+      filters.club ? sql`for_slug = ${filters.club}` : sql`true`,
+      filters.against ? sql`against_slug = ${filters.against}` : sql`true`,
+      filters.type ? sql`type = ${filters.type}` : sql`true`,
+      filters.scorer ? sql`translate(lower(scorer_name), ${FOLD_FROM}, ${FOLD_TO}) like '%' || translate(lower(${filters.scorer}), ${FOLD_FROM}, ${FOLD_TO}) || '%'` : sql`true`,
+    ],
+    sql` and `,
+  );
+  // Running score per match: only trusted when the events cover every goal and all have minutes.
+  const goals = sql`
+    with g as (
+      select e.id, e.match_id, e.type, e.minute, e.added_time, e.player_id, e.assist_player_id,
+             coalesce(p.name, e.player_name_raw, 'Unknown') scorer_name, p.slug scorer_slug,
+             s.label season, m.match_date, m.kickoff_at, m.home_score, m.away_score,
+             h.slug h_slug, coalesce(h.short_name, h.name) h_short, a.slug a_slug, coalesce(a.short_name, a.name) a_short,
+             (case when e.type = 'own_goal' then e.team_id <> m.home_team_id else e.team_id = m.home_team_id end) for_home
+      from match_events e
+      join matches m on m.id = e.match_id
+      join seasons s on s.id = m.season_id
+      join teams h on h.id = m.home_team_id
+      join teams a on a.id = m.away_team_id
+      left join players p on p.id = e.player_id
+      where e.type in ('goal', 'penalty_goal', 'own_goal') and ${matchScope}
+    ), w as (
+      select g.*,
+             case when for_home then h_slug else a_slug end for_slug,
+             case when for_home then a_slug else h_slug end against_slug,
+             count(*) over (partition by match_id) n,
+             count(minute) over (partition by match_id) n_min,
+             count(*) filter (where for_home) over running hc,
+             count(*) filter (where not for_home) over running ac
+      from g
+      window running as (partition by match_id order by minute nulls last, added_time nulls first, id rows unbounded preceding)
+    ), f as (select * from w where ${goalFilter})`;
+
+  const order =
+    sort === "oldest"
+      ? sql`match_date, kickoff_at nulls last, match_id, minute nulls last, added_time nulls first, id`
+      : sort === "latest"
+        ? sql`minute desc nulls last, added_time desc nulls last, match_date desc, id`
+        : sql`match_date desc, kickoff_at desc nulls last, match_id, minute nulls last, added_time nulls first, id`;
+
+  const [list, summary, scored] = await Promise.all([
+    db().execute<{
+      id: number; season: string; date: string; h_slug: string; h_short: string; a_slug: string; a_short: string; home_score: number; away_score: number;
+      for_home: boolean; type: GoalType; scorer_slug: string | null; scorer_name: string; as_slug: string | null; as_name: string | null;
+      minute: number | null; added_time: number | null; hc: number; ac: number; complete: boolean;
+    }>(sql`${goals}
+      select f.id::int id, f.season, f.match_date::text date, f.h_slug, f.h_short, f.a_slug, f.a_short, f.home_score, f.away_score,
+             f.for_home, f.type, f.scorer_slug, f.scorer_name, ap.slug as_slug, ap.name as_name, f.minute, f.added_time,
+             f.hc::int hc, f.ac::int ac, (f.n = f.home_score + f.away_score and f.n_min = f.n) complete
+      from f left join players ap on ap.id = f.assist_player_id
+      order by ${order}
+      limit ${GOALS_PAGE_SIZE} offset ${(page - 1) * GOALS_PAGE_SIZE}`),
+    db().execute<{ goals: number; penalties: number; own_goals: number; with_assist: number; with_minute: number; p1: number; p2: number; p3: number; p4: number; p5: number; p6: number }>(sql`${goals}
+      select count(*)::int goals,
+             count(*) filter (where type = 'penalty_goal')::int penalties,
+             count(*) filter (where type = 'own_goal')::int own_goals,
+             count(assist_player_id)::int with_assist,
+             count(minute)::int with_minute,
+             count(*) filter (where minute between 1 and 15)::int p1,
+             count(*) filter (where minute between 16 and 30)::int p2,
+             count(*) filter (where minute between 31 and 45)::int p3,
+             count(*) filter (where minute between 46 and 60)::int p4,
+             count(*) filter (where minute between 61 and 75)::int p5,
+             count(*) filter (where minute >= 76)::int p6
+      from f`),
+    filters.type || filters.scorer
+      ? null
+      : db().execute<{ scored: number | null }>(sql`
+          select sum(${
+            filters.club
+              ? sql`case when m.home_team_id = (select id from teams where slug = ${filters.club}) then m.home_score else m.away_score end`
+              : filters.against
+                ? sql`case when m.home_team_id = (select id from teams where slug = ${filters.against}) then m.away_score else m.home_score end`
+                : sql`m.home_score + m.away_score`
+          })::int scored
+          from matches m where ${matchScope}`),
+  ]);
+
+  const s = summary.rows[0]!;
+  return {
+    page,
+    pageSize: GOALS_PAGE_SIZE,
+    total: s.goals,
+    summary: {
+      goals: s.goals,
+      penalties: s.penalties,
+      ownGoals: s.own_goals,
+      withAssist: s.with_assist,
+      withMinute: s.with_minute,
+      byPeriod: [s.p1, s.p2, s.p3, s.p4, s.p5, s.p6],
+      scored: scored ? (scored.rows[0]?.scored ?? 0) : null,
+    },
+    rows: list.rows.map((x) => {
+      const scoreAfter = x.complete ? { home: x.hc, away: x.ac } : null;
+      let moment: GoalRow["moment"] = null;
+      if (scoreAfter) {
+        const [mine, theirs, finalMine, finalTheirs] = x.for_home
+          ? [scoreAfter.home, scoreAfter.away, x.home_score, x.away_score]
+          : [scoreAfter.away, scoreAfter.home, x.away_score, x.home_score];
+        if (finalMine > finalTheirs && mine === finalTheirs + 1) moment = "winner";
+        else if (mine === theirs) moment = "equaliser";
+      }
+      return {
+        id: x.id,
+        season: x.season,
+        date: x.date,
+        home: { slug: x.h_slug, shortName: x.h_short },
+        away: { slug: x.a_slug, shortName: x.a_short },
+        homeScore: x.home_score,
+        awayScore: x.away_score,
+        side: x.for_home ? "home" : "away",
+        type: x.type,
+        scorer: { slug: x.scorer_slug, name: x.scorer_name },
+        assist: x.as_slug && x.as_name ? { slug: x.as_slug, name: x.as_name } : null,
+        minute: x.minute,
+        addedTime: x.added_time,
+        scoreAfter,
+        moment,
+      };
+    }),
+  };
+}

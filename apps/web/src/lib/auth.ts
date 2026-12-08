@@ -73,6 +73,14 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   // Better Auth checks the session's expiry against new Date(): tell Next that this is
   // request-time work, so prerendering stops here instead of tripping over the clock.
   await io();
-  const s = await auth().api.getSession({ headers: requestHeaders });
-  return s ? { id: s.user.id, name: s.user.name, email: s.user.email } : null;
+  try {
+    const s = await auth().api.getSession({ headers: requestHeaders });
+    return s ? { id: s.user.id, name: s.user.name, email: s.user.email } : null;
+  } catch (e) {
+    // Every page's header asks for the session, so a broken auth setup (e.g. no
+    // BETTER_AUTH_SECRET in production) must not take the stats pages down with it:
+    // log it and treat the visitor as signed out. Sign-in itself still reports the error.
+    console.error("[auth] couldn't read the session; treating the visitor as signed out:", e);
+    return null;
+  }
 }

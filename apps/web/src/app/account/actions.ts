@@ -24,8 +24,11 @@ function safeNext(next: string): string | null {
 }
 
 function authError(e: unknown, fallback: string): string {
-  if (!isAPIError(e)) throw e;
-  return (e.body as { message?: string } | undefined)?.message ?? fallback;
+  if (isAPIError(e)) return (e.body as { message?: string } | undefined)?.message ?? fallback;
+  // Not the user's fault (e.g. the server's auth settings are missing): log it and say so,
+  // rather than crashing the page.
+  console.error("[auth]", e);
+  return "Accounts aren't working on the server right now. Please try again later.";
 }
 
 /** Remembers the user's club so the page can be themed before it paints. */

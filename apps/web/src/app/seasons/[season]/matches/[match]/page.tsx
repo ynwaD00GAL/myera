@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Card as Panel, Note, Skeleton } from "@/components/ui";
-import { getMatch, type LineupPlayer, type MatchDetail, type MatchGoal } from "@/lib/data";
-import { formatDate, formatKickoff, formatMinute, matchHref, parseMatchSlug } from "@/lib/format";
+import { getMatch, lastName, type LineupPlayer, type MatchDetail, type MatchGoal } from "@/lib/data";
+import { formatDate, formatKickoff, formatMinute, matchHref, ordinal, parseMatchSlug, signed } from "@/lib/format";
 
 type Props = PageProps<"/seasons/[season]/matches/[match]">;
 
@@ -80,6 +80,11 @@ function MatchContent({ m }: { m: MatchDetail }) {
         {facts.length > 0 && <p className="mt-4 text-center text-xs text-foreground/50">{facts.join(" · ")}</p>}
       </section>
 
+      <div className="mb-6 grid gap-6 lg:grid-cols-[3fr_2fr]">
+        {played ? <GoalByGoal m={m} /> : <div className="hidden lg:block" />}
+        <Context m={m} />
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
         {m.lineups ? (
           <Panel title="Lineups">
@@ -102,14 +107,157 @@ function MatchContent({ m }: { m: MatchDetail }) {
   );
 }
 
-/** "Kevin De Bruyne" → "De Bruyne"; single names stay whole. */
-function lastName(name: string) {
-  const parts = name.split(" ");
-  if (parts.length < 2) return name;
-  const particles = new Set(["de", "da", "van", "von", "der", "di", "le", "la", "dos", "del"]);
-  let i = parts.length - 1;
-  while (i > 1 && particles.has(parts[i - 1]!.toLowerCase())) i--;
-  return parts.slice(i).join(" ");
+const GOAL_TYPE = { goal: "Goal", penalty_goal: "Penalty", own_goal: "Own goal" } as const;
+
+/** Every goal in order with the score after it; the score only when every goal is known with its minute. */
+function GoalByGoal({ m }: { m: MatchDetail }) {
+  if (!m.goals.length) {
+    return (
+      <Panel title="Goal by goal">
+        <p className="text-sm text-foreground/60">{(m.homeScore ?? 0) + (m.awayScore ?? 0) === 0 ? "No goals." : "No scorers recorded for this match."}</p>
+      </Panel>
+    );
+  }
+  const complete = m.unknownGoals.home + m.unknownGoals.away === 0 && m.goals.every((g) => g.minute !== null);
+  const final = { home: m.homeScore ?? 0, away: m.awayScore ?? 0 };
+  let h = 0;
+  let a = 0;
+  const rows = m.goals.map((g) => {
+    if (g.side === "home") h++;
+    else a++;
+    const [mine, theirs] = g.side === "home" ? [h, a] : [a, h];
+    const [finalMine, finalTheirs] = g.side === "home" ? [final.home, final.away] : [final.away, final.home];
+    const moment = !complete ? null : finalMine > finalTheirs && mine === finalTheirs + 1 ? "Winner" : mine === theirs ? "Equaliser" : mine === 1 && theirs === 0 ? "Opener" : null;
+    return { g, after: `${h}–${a}`, moment };
+  });
+  return (
+    <Panel title="Goal by goal">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="text-xs uppercase text-foreground/50">
+            <tr className="border-b border-foreground/10">
+              <th className="py-1.5 pr-2 text-right font-medium">Min</th>
+              <th className="py-1.5 px-2 text-left font-medium">Scorer</th>
+              <th className="py-1.5 px-2 text-left font-medium">Assist</th>
+              <th className="py-1.5 px-2 text-left font-medium">Type</th>
+              {complete && <th className="py-1.5 pl-2 text-left font-medium">Score</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ g, after, moment }, i) => (
+              <tr key={i} className="border-b border-foreground/5 align-top">
+                <td className="whitespace-nowrap py-1.5 pr-2 text-right">{formatMinute(g.minute, g.addedTime) || "–"}</td>
+                <td className="py-1.5 px-2">
+                  {g.player.slug ? (
+                    <Link href={`/players/${g.player.slug}`} className="font-medium hover:underline">
+                      {g.player.name}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{g.player.name}</span>
+                  )}
+                  <span className="block text-xs text-foreground/50">for {(g.side === "home" ? m.home : m.away).shortName}</span>
+                </td>
+                <td className="py-1.5 px-2">
+                  {g.assist ? (
+                    <Link href={`/players/${g.assist.slug}`} className="hover:underline">
+                      {g.assist.name}
+                    </Link>
+                  ) : (
+                    <span className="text-foreground/30">–</span>
+                  )}
+                </td>
+                <td className="whitespace-nowrap py-1.5 px-2 text-xs text-foreground/70">{GOAL_TYPE[g.type]}</td>
+                {complete && (
+                  <td className="whitespace-nowrap py-1.5 pl-2">
+                    {after}
+                    {moment && <span className={`ml-2 rounded px-1.5 py-0.5 text-xs ${moment === "Winner" ? "bg-emerald-600/15 text-emerald-700 dark:text-emerald-300" : "bg-foreground/10 text-foreground/70"}`}>{moment}</span>}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {m.unknownGoals.home + m.unknownGoals.away > 0 && (
+        <Note>
+          {m.unknownGoals.home + m.unknownGoals.away === 1 ? "One goal has" : `${m.unknownGoals.home + m.unknownGoals.away} goals have`} no known scorer, so the running score isn&apos;t shown.
+        </Note>
+      )}
+      {m.unknownGoals.home + m.unknownGoals.away === 0 && !complete && <Note>Some goals have no minute, so the running score isn&apos;t shown.</Note>}
+    </Panel>
+  );
+}
+
+/** Before kick-off: league positions, the reverse fixture and cards. */
+function Context({ m }: { m: MatchDetail }) {
+  const reverse = m.meetings.find((x) => x.label === m.season.label);
+  const s = m.standingsBefore;
+  const line = (club: MatchDetail["home"], st: NonNullable<MatchDetail["standingsBefore"]>["home"]) => (
+    <tr className="border-b border-foreground/5">
+      <td className="py-1.5 pr-2 font-semibold">{ordinal(st.position)}</td>
+      <td className="py-1.5 px-2">{club.shortName}</td>
+      <td className="py-1.5 px-2 text-right text-foreground/60">{st.played}</td>
+      <td className="hidden py-1.5 px-2 text-right text-foreground/60 sm:table-cell">
+        {st.won}-{st.drawn}-{st.lost}
+      </td>
+      <td className="py-1.5 px-2 text-right text-foreground/60">{signed(st.goalDifference)}</td>
+      <td className="py-1.5 pl-2 text-right font-semibold">{st.points}</td>
+    </tr>
+  );
+  return (
+    <Panel title="Before kick-off">
+      {s ? (
+        <table className="mb-2 w-full text-sm tabular-nums">
+          <thead className="text-xs uppercase text-foreground/50">
+            <tr className="border-b border-foreground/10">
+              <th className="py-1.5 pr-2 text-left font-medium">Pos</th>
+              <th className="py-1.5 px-2 text-left font-medium">Club</th>
+              <th className="py-1.5 px-2 text-right font-medium">P</th>
+              <th className="hidden py-1.5 px-2 text-right font-medium sm:table-cell">W-D-L</th>
+              <th className="py-1.5 px-2 text-right font-medium">GD</th>
+              <th className="py-1.5 pl-2 text-right font-medium">Pts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {line(m.home, s.home)}
+            {line(m.away, s.away)}
+          </tbody>
+        </table>
+      ) : (
+        <p className="mb-2 text-sm text-foreground/60">Opening day of the season: no table yet.</p>
+      )}
+      {s && <p className="mb-4 text-xs text-foreground/50">League table before this match day, from results only ({s.clubs} clubs; points deductions not applied).</p>}
+
+      {reverse && (
+        <p className="mb-2 text-sm">
+          <span className="text-foreground/60">{new Date(`${reverse.date}T12:00:00Z`) < new Date(`${m.date}T12:00:00Z`) ? "Earlier this season: " : "Later this season: "}</span>
+          <Link href={matchHref(reverse.label, reverse.home.slug, reverse.away.slug)} className="tabular-nums hover:underline">
+            {reverse.home.shortName} {reverse.homeScore}–{reverse.awayScore} {reverse.away.shortName}
+          </Link>{" "}
+          <span className="text-xs text-foreground/50">({formatDate(reverse.date)})</span>
+        </p>
+      )}
+      {m.cards && (
+        <p className="text-sm">
+          <span className="text-foreground/60">Cards: </span>
+          {m.home.shortName} <CardCount {...m.cards.home} />
+          <span className="text-foreground/40"> · </span>
+          {m.away.shortName} <CardCount {...m.cards.away} />
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function CardCount({ yellow, red }: { yellow: number; red: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 tabular-nums" aria-label={`${yellow} yellow, ${red} red`}>
+      <span aria-hidden className="inline-block h-3 w-2 rounded-[2px] bg-yellow-400" />
+      {yellow}
+      <span aria-hidden className="ml-1 inline-block h-3 w-2 rounded-[2px] bg-red-600" />
+      {red}
+    </span>
+  );
 }
 
 function goalLabel(g: MatchGoal) {

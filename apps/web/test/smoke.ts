@@ -18,7 +18,10 @@ const pages: [path: string, ...expected: string[]][] = [
   ["/seasons/2002-03", "Reds FC"],
   ["/seasons/2000-01/matches", "Blue Rovers", "White Town"],
   ["/seasons/2000-01/reds-fc", "Gil Keeper", "Cal Sub"],
-  ["/seasons/2000-01/matches/reds-fc-v-blue-rovers", "Ana Assist", "Bo Back", "Red Park"],
+  ["/seasons/2000-01/matches/reds-fc-v-blue-rovers", "Ana Assist", "Bo Back", "Red Park", "Goal by goal", "Winner", "Opening day"],
+  ["/seasons/2000-01/matches/blue-rovers-v-reds-fc", "Before kick-off", "Earlier this season"],
+  ["/matches", "Goalless draws", "Striker 10"],
+  ["/matches?club=reds-fc&result=loss", "Reds FC won", "Blue Rovers"],
   ["/seasons/2002-03/matches/reds-fc-v-blue-rovers", "Reds FC"],
   ["/players", "Sam Striker"],
   ["/players?q=zivkovic", "Živković"],
@@ -29,7 +32,7 @@ const pages: [path: string, ...expected: string[]][] = [
   ["/era/reds-fc/2000-01", "Sam Striker", "Green Athletic"],
   ["/api/health", '"status":"ok"'],
 ];
-const missing = ["/seasons/1980-81", "/goals?season=1980-81", "/seasons/2000-01/amber-city", "/seasons/2000-01/matches/green-athletic-v-amber-city", "/players/nobody", "/era/nobody-fc/2000-01"];
+const missing = ["/seasons/1980-81", "/goals?season=1980-81", "/matches?club=nobody-fc", "/seasons/2000-01/amber-city", "/seasons/2000-01/matches/green-athletic-v-amber-city", "/players/nobody", "/era/nobody-fc/2000-01"];
 
 let failures = 0;
 const fail = (path: string, why: string) => {

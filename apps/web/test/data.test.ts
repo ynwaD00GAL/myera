@@ -7,6 +7,7 @@ import {
   getEra,
   getGoals,
   getMatch,
+  getMatchList,
   getMatches,
   getPlayer,
   getSeason,
@@ -266,5 +267,51 @@ describe("goals", () => {
     expect((await getGoals({ sort: "latest" }))!.rows.map((g) => g.minute).slice(0, 2)).toEqual([88, 70]);
     expect(await getGoals({ page: 2 })).toMatchObject({ rows: [], total: 7, page: 2 });
     expect(await getGoals({ season: "1980-81" })).toBeNull();
+  });
+});
+
+describe("matches across seasons", () => {
+  const brief = (l: Awaited<ReturnType<typeof getMatchList>>) => l!.rows.map((m) => `${m.date} ${m.home.slug} ${m.homeScore}-${m.awayScore} ${m.away.slug}`);
+
+  it("lists played matches newest first with a summary, scorers per side and unknown goals", async () => {
+    const all = await getMatchList({});
+    expect(all!.summary).toEqual({ matches: 20, homeWins: 10, draws: 6, awayWins: 4, goals: 47, goalless: 2, club: null }); // fixtures not counted
+    expect(brief(all).slice(0, 4)).toEqual(["2002-08-17 blue-rovers 0-0 amber-city", "2002-08-17 reds-fc 2-1 white-town", "2002-03-16 amber-city 0-1 blue-rovers", "2002-03-16 reds-fc 2-0 white-town"]);
+    const s = await getMatchList({ season: "2000-01", sort: "oldest" });
+    expect(s!.rows[0]).toMatchObject({ season: "2000-01", date: "2000-08-19", homeHalfTime: null, scorers: { home: ["Striker 10', 45+2' pen", "Back (og) 70'"], away: [] }, unknownGoals: 0 });
+    const fiveNil = s!.rows.find((m) => m.home.slug === "reds-fc" && m.away.slug === "green-athletic")!;
+    expect(fiveNil).toMatchObject({ scorers: { home: ["Striker 5', 88'"], away: [] }, unknownGoals: 3 });
+  });
+
+  it("filters by club, opponent and result from the club's side", async () => {
+    const reds = await getMatchList({ club: "reds-fc" });
+    expect(reds!.summary.club).toEqual({ won: 6, drawn: 2, lost: 2, goalsFor: 21, goalsAgainst: 6 });
+    expect(reds!.club).toEqual({ slug: "reds-fc", name: "Reds FC" });
+    expect(brief(await getMatchList({ club: "reds-fc", opponent: "blue-rovers" }))).toEqual(["2001-08-18 reds-fc 1-2 blue-rovers", "2001-01-13 blue-rovers 1-0 reds-fc", "2000-08-19 reds-fc 3-0 blue-rovers"]);
+    expect((await getMatchList({ club: "reds-fc", result: "loss" }))!.rows.map((m) => m.date)).toEqual(["2001-08-18", "2001-01-13"]);
+    expect((await getMatchList({ result: "away" }))!.summary.matches).toBe(4);
+  });
+
+  it("sorts by goals or margin, pages, and rejects unknown seasons or clubs", async () => {
+    expect(brief(await getMatchList({ sort: "goals" }))[0]).toBe("2001-05-12 reds-fc 5-0 green-athletic");
+    expect(brief(await getMatchList({ sort: "margin" })).slice(0, 2)).toEqual(["2001-05-12 reds-fc 5-0 green-athletic", "2001-03-03 white-town 0-4 reds-fc"]);
+    expect(await getMatchList({ page: 2 })).toMatchObject({ rows: [], page: 2 });
+    expect(await getMatchList({ season: "1980-81" })).toBeNull();
+    expect(await getMatchList({ club: "nobody-fc" })).toBeNull();
+  });
+});
+
+describe("match page context", () => {
+  it("has the table before kick-off and card counts", async () => {
+    const m = await getMatch("2000-01", "blue-rovers", "reds-fc"); // 2001-01-13, after three match days
+    expect(m?.standingsBefore).toEqual({
+      clubs: 4,
+      home: { position: 2, played: 3, won: 1, drawn: 1, lost: 1, goalDifference: -2, points: 4 },
+      away: { position: 1, played: 3, won: 2, drawn: 1, lost: 0, goalDifference: 5, points: 7 },
+    });
+    expect(m?.cards).toBeNull();
+    const first = await getMatch("2000-01", "reds-fc", "blue-rovers");
+    expect(first?.standingsBefore).toBeNull(); // opening day
+    expect(first?.cards).toEqual({ home: { yellow: 0, red: 0 }, away: { yellow: 1, red: 1 } });
   });
 });

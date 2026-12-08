@@ -1,3 +1,4 @@
+import { computeTable } from "@myera/stats";
 import { sql } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { db } from "./db";
@@ -624,6 +625,20 @@ export interface MatchDetail extends MatchRow {
   unknownGoals: { home: number; away: number };
   lineups: { home: LineupPlayer[]; away: LineupPlayer[] } | null;
   meetings: MatchMeeting[];
+  /** League table just before this match day (earlier dates only; points deductions left out). null on the opening day. */
+  standingsBefore: { home: StandingBefore; away: StandingBefore; clubs: number } | null;
+  /** Bookings and sendings-off per side (ESPN, 2001-02 on); null when the match has none recorded. */
+  cards: { home: { yellow: number; red: number }; away: { yellow: number; red: number } } | null;
+}
+
+export interface StandingBefore {
+  position: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalDifference: number;
+  points: number;
 }
 
 /** One match by season and the two club slugs: /seasons/2006-07/matches/liverpool-v-chelsea. */
@@ -688,6 +703,32 @@ export async function getMatch(label: string, homeSlug: string, awaySlug: string
       and ((m.home_team_id = ${m.home_id} and m.away_team_id = ${m.away_id}) or (m.home_team_id = ${m.away_id} and m.away_team_id = ${m.home_id}))
     order by m.match_date desc`);
 
+  // Table on the morning of the match: every result from an earlier date this season.
+  const earlier = await db().execute<{ home_team_id: number; away_team_id: number; home_score: number; away_score: number }>(sql`
+    select home_team_id, away_team_id, home_score, away_score from matches
+    where season_id = ${season.id} and status = 'finished' and match_date < ${m.date}`);
+  const clubs = await db().execute<{ team_id: number }>(sql`select team_id from team_seasons where season_id = ${season.id}`);
+  let standingsBefore: MatchDetail["standingsBefore"] = null;
+  if (earlier.rows.length) {
+    const table = computeTable(
+      earlier.rows.map((x) => ({ home: x.home_team_id, away: x.away_team_id, score: [x.home_score, x.away_score] as const })),
+      { teams: clubs.rows.map((c) => c.team_id) },
+    );
+    const pick = (teamId: number): StandingBefore => {
+      const r = table.find((t) => t.team === teamId)!;
+      return { position: r.position, played: r.played, won: r.won, drawn: r.drawn, lost: r.lost, goalDifference: r.goalDifference, points: r.points };
+    };
+    standingsBefore = { home: pick(m.home_id), away: pick(m.away_id), clubs: clubs.rows.length };
+  }
+
+  const cardCounts = await db().execute<{ team_id: number; yellow: number; red: number }>(sql`
+    select team_id, count(*) filter (where type = 'yellow_card')::int yellow, count(*) filter (where type in ('second_yellow', 'red_card'))::int red
+    from match_events where match_id = ${m.id} and type in ('yellow_card', 'second_yellow', 'red_card') group by team_id`);
+  const cardsOfTeam = (teamId: number) => {
+    const c = cardCounts.rows.find((x) => x.team_id === teamId);
+    return { yellow: c?.yellow ?? 0, red: c?.red ?? 0 };
+  };
+
   return {
     id: m.id,
     matchday: m.matchday,
@@ -715,6 +756,8 @@ export async function getMatch(label: string, homeSlug: string, awaySlug: string
       homeScore: x.hs,
       awayScore: x.as,
     })),
+    standingsBefore,
+    cards: cardCounts.rows.length ? { home: cardsOfTeam(m.home_id), away: cardsOfTeam(m.away_id) } : null,
   };
 }
 
@@ -927,6 +970,203 @@ export async function getGoals(filters: GoalFilters): Promise<GoalList | null> {
         addedTime: x.added_time,
         scoreAfter,
         moment,
+      };
+    }),
+  };
+}
+
+// ---------- Matches across seasons ----------
+
+export type MatchSort = "newest" | "oldest" | "goals" | "margin";
+/** With a club: win / draw / loss from its side. Without: home win / draw / away win. */
+export type MatchResult = "win" | "draw" | "loss" | "home" | "away";
+
+export interface MatchFilters {
+  season?: string;
+  /** Matches this club played. */
+  club?: string;
+  /** Matches against (or, without club, involving) this club. */
+  opponent?: string;
+  result?: MatchResult;
+  sort?: MatchSort;
+  page?: number;
+}
+
+export interface MatchListRow {
+  id: number;
+  season: string;
+  date: string;
+  status: MatchRow["status"];
+  home: { slug: string; shortName: string };
+  away: { slug: string; shortName: string };
+  homeScore: number;
+  awayScore: number;
+  homeHalfTime: number | null;
+  awayHalfTime: number | null;
+  /** Scorers per side in minute order, e.g. "Salah 26', 67' pen". */
+  scorers: { home: string[]; away: string[] };
+  /** Goals not covered by the scorer lists. */
+  unknownGoals: number;
+}
+
+export interface MatchListSummary {
+  matches: number;
+  homeWins: number;
+  draws: number;
+  awayWins: number;
+  goals: number;
+  goalless: number;
+  /** From the club's side, when filtering by club. */
+  club: { won: number; drawn: number; lost: number; goalsFor: number; goalsAgainst: number } | null;
+}
+
+export interface MatchList {
+  rows: MatchListRow[];
+  page: number;
+  pageSize: number;
+  summary: MatchListSummary;
+  club: { slug: string; name: string } | null;
+  opponent: { slug: string; name: string } | null;
+}
+
+const MATCHES_PAGE_SIZE = 50;
+
+/** "Kevin De Bruyne" → "De Bruyne"; single names stay whole. */
+export function lastName(name: string) {
+  const parts = name.split(" ");
+  if (parts.length < 2) return name;
+  const particles = new Set(["de", "da", "van", "von", "der", "di", "le", "la", "dos", "del"]);
+  let i = parts.length - 1;
+  while (i > 1 && particles.has(parts[i - 1]!.toLowerCase())) i--;
+  return parts.slice(i).join(" ");
+}
+
+/** Played Premier League matches, filtered and paged. null if the season or a club is unknown. */
+export async function getMatchList(filters: MatchFilters): Promise<MatchList | null> {
+  "use cache";
+  let seasonId: number | null = null;
+  if (filters.season) {
+    const s = await getSeason(filters.season);
+    if (!s) return null;
+    seasonId = s.id;
+    lifetime(s.status);
+  } else cacheLife("minutes");
+
+  const slugs = [filters.club, filters.opponent].filter((x): x is string => !!x);
+  const found = slugs.length
+    ? (await db().execute<{ id: number; slug: string; name: string }>(sql`select id, slug, name from teams where slug in (${sql.join(slugs.map((s) => sql`${s}`), sql`, `)})`)).rows
+    : [];
+  const club = filters.club ? found.find((t) => t.slug === filters.club) : undefined;
+  const opponent = filters.opponent ? found.find((t) => t.slug === filters.opponent) : undefined;
+  if ((filters.club && !club) || (filters.opponent && !opponent)) return null;
+
+  const page = Math.max(1, Math.floor(filters.page ?? 1));
+  const gf = club ? sql`(case when m.home_team_id = ${club.id} then m.home_score else m.away_score end)` : sql`m.home_score`;
+  const ga = club ? sql`(case when m.home_team_id = ${club.id} then m.away_score else m.home_score end)` : sql`m.away_score`;
+  const result = (() => {
+    switch (filters.result) {
+      case "win":
+      case "home":
+        return sql`${gf} > ${ga}`;
+      case "loss":
+      case "away":
+        return sql`${gf} < ${ga}`;
+      case "draw":
+        return sql`m.home_score = m.away_score`;
+      default:
+        return sql`true`;
+    }
+  })();
+  const where = sql.join(
+    [
+      sql`m.status in ('finished', 'live')`,
+      seasonId !== null ? sql`m.season_id = ${seasonId}` : sql`true`,
+      club ? sql`${club.id} in (m.home_team_id, m.away_team_id)` : sql`true`,
+      opponent ? sql`${opponent.id} in (m.home_team_id, m.away_team_id)` : sql`true`,
+      result,
+    ],
+    sql` and `,
+  );
+  const order = {
+    newest: sql`m.match_date desc, m.kickoff_at desc nulls last, h.name`,
+    oldest: sql`m.match_date, m.kickoff_at nulls last, h.name`,
+    goals: sql`m.home_score + m.away_score desc, m.match_date desc, h.name`,
+    margin: sql`abs(m.home_score - m.away_score) desc, m.home_score + m.away_score desc, m.match_date desc, h.name`,
+  }[filters.sort ?? "newest"];
+
+  const [list, summary] = await Promise.all([
+    db().execute<{ id: number; label: string; date: string; status: MatchRow["status"]; h_slug: string; h_short: string; a_slug: string; a_short: string; hs: number; as: number; hht: number | null; aht: number | null }>(sql`
+      select m.id, s.label, m.match_date::text date, m.status, h.slug h_slug, coalesce(h.short_name, h.name) h_short, a.slug a_slug, coalesce(a.short_name, a.name) a_short,
+             m.home_score hs, m.away_score "as", m.home_half_time_score hht, m.away_half_time_score aht
+      from matches m join seasons s on s.id = m.season_id join teams h on h.id = m.home_team_id join teams a on a.id = m.away_team_id
+      where ${where}
+      order by ${order}
+      limit ${MATCHES_PAGE_SIZE} offset ${(page - 1) * MATCHES_PAGE_SIZE}`),
+    db().execute<{ matches: number; home_wins: number; draws: number; away_wins: number; goals: number | null; goalless: number; won: number; lost: number; gf: number | null; ga: number | null }>(sql`
+      select count(*)::int matches,
+             count(*) filter (where m.home_score > m.away_score)::int home_wins,
+             count(*) filter (where m.home_score = m.away_score)::int draws,
+             count(*) filter (where m.home_score < m.away_score)::int away_wins,
+             sum(m.home_score + m.away_score)::int goals,
+             count(*) filter (where m.home_score + m.away_score = 0)::int goalless,
+             count(*) filter (where ${gf} > ${ga})::int won,
+             count(*) filter (where ${gf} < ${ga})::int lost,
+             sum(${gf})::int gf, sum(${ga})::int ga
+      from matches m join teams h on h.id = m.home_team_id
+      where ${where}`),
+  ]);
+
+  const ids = list.rows.map((r) => r.id);
+  const events = ids.length
+    ? await db().execute<{ match_id: number; for_home: boolean; type: GoalType; minute: number | null; added: number | null; name: string }>(sql`
+        select e.match_id, (case when e.type = 'own_goal' then e.team_id <> m.home_team_id else e.team_id = m.home_team_id end) for_home,
+               e.type, e.minute, e.added_time added, coalesce(p.name, e.player_name_raw, 'Unknown') "name"
+        from match_events e join matches m on m.id = e.match_id left join players p on p.id = e.player_id
+        where e.match_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)}) and e.type in ('goal', 'penalty_goal', 'own_goal')
+        order by e.minute nulls last, e.added_time nulls first, e.id`)
+    : { rows: [] };
+
+  const s = summary.rows[0]!;
+  return {
+    page,
+    pageSize: MATCHES_PAGE_SIZE,
+    club: club ? { slug: club.slug, name: club.name } : null,
+    opponent: opponent ? { slug: opponent.slug, name: opponent.name } : null,
+    summary: {
+      matches: s.matches,
+      homeWins: s.home_wins,
+      draws: s.draws,
+      awayWins: s.away_wins,
+      goals: s.goals ?? 0,
+      goalless: s.goalless,
+      club: club ? { won: s.won, drawn: s.draws, lost: s.lost, goalsFor: s.gf ?? 0, goalsAgainst: s.ga ?? 0 } : null,
+    },
+    rows: list.rows.map((r) => {
+      // One entry per scorer and kind: "Salah 26', 67' pen", "Terry og 12'".
+      const side = (home: boolean) => {
+        const by = new Map<string, string[]>();
+        for (const e of events.rows) {
+          if (e.match_id !== r.id || e.for_home !== home) continue;
+          const key = `${lastName(e.name)}${e.type === "own_goal" ? " (og)" : ""}`;
+          const min = e.minute === null ? "" : `${e.minute}${e.added ? `+${e.added}` : ""}'${e.type === "penalty_goal" ? " pen" : ""}`;
+          by.set(key, [...(by.get(key) ?? []), min]);
+        }
+        return [...by].map(([who, mins]) => [who, mins.filter(Boolean).join(", ")].filter(Boolean).join(" "));
+      };
+      const known = events.rows.filter((e) => e.match_id === r.id).length;
+      return {
+        id: r.id,
+        season: r.label,
+        date: r.date,
+        status: r.status,
+        home: { slug: r.h_slug, shortName: r.h_short },
+        away: { slug: r.a_slug, shortName: r.a_short },
+        homeScore: r.hs,
+        awayScore: r.as,
+        homeHalfTime: r.hht,
+        awayHalfTime: r.aht,
+        scorers: { home: side(true), away: side(false) },
+        unknownGoals: Math.max(0, r.hs + r.as - known),
       };
     }),
   };
